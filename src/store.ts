@@ -1,0 +1,247 @@
+/**
+ * The store (~/.pgtr, PGTR_HOME): one shared OS layer, the pinned unkernel package, the database
+ * registry and the daemon at the top; images, their snapshots and archived WAL per project.
+ *
+ *   os/pg18.ext4                       read-only root every guest boots
+ *   pkg/                               unkernel, pinned
+ *   dbs.json                           the registry: name → port, image, resources, pitr
+ *   run/<id>/                          a running guest: instance.json, console.log, guest.sh, stop
+ *   projects/<p>/images/<i>.img|.json  data disk + lineage
+ *   projects/<p>/snapshots/<i>/<t>.img clean copies taken at each stop of a PITR database
+ *   projects/<p>/wal/<i>/              its archived WAL
+ */
+
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdir, rename, rm, truncate, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { UserError, fail, isAlive } from "./util.ts";
+
+export const STORE = process.env.PGTR_HOME ?? join(homedir(), ".pgtr");
+export const OS_LAYER = join(STORE, "os", "pg18.ext4");
+export const PKG = join(STORE, "pkg");
+export const RUNS = join(STORE, "run");
+export const REGISTRY = join(STORE, "dbs.json");
+/** macOS cuts unix socket paths at 104 bytes, so a deep PGTR_HOME gets its socket in /tmp. */
+export const DAEMON_SOCK =
+  Buffer.byteLength(join(STORE, "daemon.sock")) < 100
+    ? join(STORE, "daemon.sock")
+    : join("/tmp", `pgtr-${createHash("sha256").update(STORE).digest("hex").slice(0, 12)}.sock`);
+export const DAEMON_LOG = join(STORE, "daemon.log");
+/** What the daemon process prints itself (crash traces); its log lines go to DAEMON_LOG. */
+export const DAEMON_OUT = join(STORE, "daemon.out");
+
+const NAME = /^[a-z0-9][a-z0-9._-]*$/;
+
+export const checkName = (kind: string, name: string): string =>
+  NAME.test(name) ? name : fail(`bad ${kind} name '${name}' (a-z 0-9 . _ -)`);
+
+/** A name the user picks for something new; `.building` is what an image is called while it's made. */
+export const checkNewName = (kind: string, name: string): string =>
+  checkName(kind, name).endsWith(".building") ? fail(`'${name}': names can't end in .building`) : name;
+
+const projectDir = (project: string) => join(STORE, "projects", checkName("project", project));
+export const imagesDir = (project: string) => join(projectDir(project), "images");
+export const imagePath = (project: string, name: string) => join(imagesDir(project), `${name}.img`);
+const metaPath = (project: string, name: string) => join(imagesDir(project), `${name}.json`);
+export const snapshotsDir = (project: string, image: string) => join(projectDir(project), "snapshots", image);
+/** Before WAL disks, archives were a host folder per image; still read, and moved onto the disk at the next start. */
+export const walDir = (project: string, image: string) => join(projectDir(project), "wal", image);
+/** The archive: an ext4 disk the guest mounts at /walarchive, and what it held at the last stop. */
+export const walDisk = (project: string, image: string) => join(projectDir(project), "wal", `${image}.ext4`);
+const walStatPath = (project: string, image: string) => join(projectDir(project), "wal", `${image}.json`);
+
+// --- Images -----------------------------------------------------------------
+
+/**
+ * Where an image came from. `parentBuilt` is the parent's createdAt when this was copied, so a
+ * rebuilt base shows its children as behind. `user`/`db` are what to connect as.
+ */
+export type ImageMeta = {
+  parent: string | null;
+  parentBuilt: string | null;
+  createdAt: string;
+  via: string;
+  source?: string | null;
+  user: string;
+  db: string;
+  lastUsedAt?: string | null;
+  pinned?: boolean;
+  restoredTo?: string | null;
+  /** Databases whose sort order changed under them (an OS layer with a newer glibc): reindex them. */
+  collationDrift?: string[];
+};
+
+export const imageNames = (project: string): string[] =>
+  existsSync(imagesDir(project))
+    ? readdirSync(imagesDir(project))
+        .filter((f) => f.endsWith(".img") && !f.endsWith(".building.img"))
+        .map((f) => f.slice(0, -4))
+        .sort()
+    : [];
+
+export const hasImage = (project: string, name: string) => existsSync(imagePath(project, name));
+
+export const requireImage = (project: string, name: string): string => {
+  const path = imagePath(project, checkName("image", name));
+  if (!existsSync(path)) fail(`no image '${name}' in project '${project}' — pgtr images lists them`);
+  return path;
+};
+
+export const readMeta = (project: string, name: string): ImageMeta => {
+  const file = metaPath(project, name);
+  if (existsSync(file)) return { user: "postgres", db: "postgres", ...(JSON.parse(readFileSync(file, "utf8")) as Partial<ImageMeta>) } as ImageMeta;
+  const created = existsSync(imagePath(project, name)) ? statSync(imagePath(project, name)).birthtime.toISOString() : new Date().toISOString();
+  return { parent: null, parentBuilt: null, createdAt: created, via: "unknown", user: "postgres", db: "postgres" };
+};
+
+export const writeMeta = async (project: string, name: string, meta: ImageMeta) => {
+  await mkdir(imagesDir(project), { recursive: true });
+  const tmp = `${metaPath(project, name)}.${process.pid}`;
+  await writeFile(tmp, `${JSON.stringify(meta, null, 2)}\n`);
+  await rename(tmp, metaPath(project, name));
+};
+
+export const touchUsed = async (project: string, name: string) => {
+  if (hasImage(project, name)) await writeMeta(project, name, { ...readMeta(project, name), lastUsedAt: new Date().toISOString() });
+};
+
+/** An APFS clone: instant, and blocks are shared until either side writes. */
+export const cloneFile = (from: string, to: string): Promise<void> =>
+  new Promise((resolve, reject) =>
+    execFile("cp", ["-c", from, to], (error, _out, stderr) =>
+      error ? reject(new UserError(`copying ${from} failed: ${String(stderr).trim() || error.message}`)) : resolve(),
+    ),
+  );
+
+/** Copies an image's data and records the lineage; the caller makes sure `from` isn't running. */
+export const copyImage = async (project: string, from: string, to: string, via: string, extra: Partial<ImageMeta> = {}) => {
+  await mkdir(imagesDir(project), { recursive: true });
+  await cloneFile(requireImage(project, from), imagePath(project, to));
+  const parent = readMeta(project, from);
+  await writeMeta(project, to, {
+    parent: from,
+    parentBuilt: parent.createdAt,
+    createdAt: new Date().toISOString(),
+    via,
+    source: parent.source ?? null,
+    user: parent.user,
+    db: parent.db,
+    lastUsedAt: null,
+    pinned: false,
+    ...extra,
+  });
+};
+
+/** Forgets an image's time-travel history: its snapshots and archived WAL. */
+export const clearHistory = async (project: string, name: string) => {
+  await rm(snapshotsDir(project, name), { recursive: true, force: true });
+  await rm(walDir(project, name), { recursive: true, force: true });
+  await rm(walDisk(project, name), { force: true });
+  await rm(walStatPath(project, name), { force: true });
+};
+
+/** Deletes an image with everything that belongs to it: lineage, snapshots, archived WAL. */
+export const removeImage = async (project: string, name: string) => {
+  await rm(imagePath(project, name), { force: true });
+  await rm(metaPath(project, name), { force: true });
+  await rm(snapshotsDir(project, name), { recursive: true, force: true });
+  await rm(walDir(project, name), { recursive: true, force: true });
+  await rm(walDisk(project, name), { force: true });
+  await rm(walStatPath(project, name), { force: true });
+};
+
+/** Sparse: it takes what the archive holds, up to its high-water mark (no TRIM gives space back). */
+const WAL_DISK_BYTES = 64 * 2 ** 30;
+
+/** The image's archive disk, created empty (the guest formats it) the first time. */
+export const ensureWalDisk = async (project: string, image: string): Promise<string> => {
+  const disk = walDisk(project, image);
+  if (!existsSync(disk)) {
+    await mkdir(join(projectDir(project), "wal"), { recursive: true });
+    await writeFile(disk, "");
+    await truncate(disk, WAL_DISK_BYTES);
+  }
+  return disk;
+};
+
+export type WalStat = { segments: number; newest: string | null; bytes: number };
+
+export const readWalStat = (project: string, image: string): WalStat | null =>
+  existsSync(walStatPath(project, image)) ? (JSON.parse(readFileSync(walStatPath(project, image), "utf8")) as WalStat) : null;
+
+export const writeWalStat = (project: string, image: string, stat: WalStat) =>
+  writeFile(walStatPath(project, image), `${JSON.stringify(stat)}\n`);
+
+export const projects = (): string[] =>
+  existsSync(join(STORE, "projects")) ? readdirSync(join(STORE, "projects")).sort() : [];
+
+// --- Registry ---------------------------------------------------------------
+
+export type Db = {
+  name: string;
+  project: string;
+  port: number;
+  /** Where the guest listens behind the daemon. */
+  internal: number;
+  image: string;
+  cpus?: number;
+  mem?: number;
+  pgOptions?: string;
+  pitr: boolean;
+};
+
+export const readRegistry = (): Record<string, Db> =>
+  existsSync(REGISTRY) ? (JSON.parse(readFileSync(REGISTRY, "utf8")) as Record<string, Db>) : {};
+
+export const writeRegistry = async (dbs: Record<string, Db>) => {
+  await mkdir(STORE, { recursive: true });
+  const tmp = `${REGISTRY}.${process.pid}`;
+  await writeFile(tmp, `${JSON.stringify(dbs, null, 2)}\n`);
+  await rename(tmp, REGISTRY);
+};
+
+/**
+ * Read, change and write the registry under a lock, so the CLI and the browser view changing it at
+ * once can't lose an edit. A lock whose owner is gone is taken over; `fn` may throw to change nothing.
+ */
+export const updateRegistry = async <T>(fn: (dbs: Record<string, Db>) => T | Promise<T>): Promise<T> => {
+  await mkdir(STORE, { recursive: true });
+  const lock = `${REGISTRY}.lock`;
+  for (let tries = 0; ; tries++) {
+    try {
+      await writeFile(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch {
+      const owner = Number(readFileSync(lock, "utf8").trim() || 0);
+      if (owner && !isAlive(owner)) await rm(lock, { force: true });
+      else if (tries > 200) fail(`the registry is locked by process ${owner} — ${lock} (delete it if that process is gone)`);
+      else await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  try {
+    const dbs = readRegistry();
+    const result = await fn(dbs);
+    await writeRegistry(dbs);
+    return result;
+  } finally {
+    await rm(lock, { force: true });
+  }
+};
+
+export const INTERNAL_PORTS = { from: 39000, to: 39999 };
+
+/** Seconds between the daemon's tries at a port something else holds (PGTR_PORT_RETRY_SEC, default 30). */
+export const portRetrySec = () => Math.max(1, Number(process.env.PGTR_PORT_RETRY_SEC) || 30);
+
+/** The lowest internal port no database has and `taken` (something listening on the host) doesn't rule out. */
+export const freeInternalPort = async (dbs: Record<string, Db>, taken: (port: number) => Promise<boolean> = async () => false): Promise<number> => {
+  const used = new Set(Object.values(dbs).map((d) => d.internal));
+  for (let port = INTERNAL_PORTS.from; port <= INTERNAL_PORTS.to; port++) if (!used.has(port) && !(await taken(port))) return port;
+  return fail("no internal port left");
+};
+
+export const requireDb = (name: string): Db => readRegistry()[name] ?? fail(`no database '${name}' — pgtr dbs lists them`);

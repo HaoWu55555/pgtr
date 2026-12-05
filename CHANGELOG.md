@@ -1,0 +1,28 @@
+# Changelog
+
+## Unreleased
+
+- **No Postgres tools needed on the Mac.** A small job channel in the guest script runs `pg_dump` and
+  `pg_restore` beside the guest's Postgres. `diff` dumps schemas there (always the server's version);
+  imports (`image create`/`new` with `--dump`/`--url`) use the Mac's `pg_restore` 18+ when present —
+  far faster on big dumps — and the guest otherwise. (`run` and `--run` still use your tools.)
+- **Sort-order drift is caught.** Every start records databases whose collation version no longer
+  matches the OS layer's glibc; `doctor` warns, and the new `pgtr reindex` fixes it.
+
+## 0.2.0 — first public release
+
+- **Databases as files.** Each database is an ext4 image served by its own unkernel guest (Debian 13,
+  PostgreSQL 18, pgvector, glibc `en_US.UTF-8`). Images are grouped by project and carry their
+  lineage.
+- **Branches in milliseconds**: `branch`, `reset`, `images`, `pin`, `gc`, `run`.
+- **The daemon** owns every database's port, starts a guest on the first connection and stops it
+  when idle; restarted, it adopts running guests. `daemon on` starts it at login.
+- **Time travel**: WAL archived gzipped to a per-image disk, a snapshot at every stop; `restore` to any
+  second of the last three days or exactly to a `mark`; history follows the database across every
+  image it served; `db back` undoes a switch.
+- **`diff`**: schema, row counts and rows between databases, images or moments.
+- **Browser view** on `127.0.0.1:7433`: databases, the image tree, a time-travel timeline, storage
+  and the live log.
+- **Ease of use and stability**: `new`, `status`, `doctor [--fix]`, zsh completion; self-healing of
+  interrupted runs, a free-space floor, start backoff, a locked registry, log rotation, and safe
+  Ctrl-C.

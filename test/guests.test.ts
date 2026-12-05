@@ -1,0 +1,223 @@
+/**
+ * Real guests, end to end: build, wake on connect, marks, restores by time and mark, switching and
+ * going back, branching while connected, idle stop, and a daemon restart adopting its guest. Slow
+ * (a few minutes) and needs the OS layer, so it only runs with PGTR_GUEST_TESTS=1:
+ *
+ *   PGTR_GUEST_TESTS=1 node --test test/guests.test.ts
+ *
+ * It uses a throwaway store (the OS layer is an APFS clone of ~/.pgtr's, or PGTR_TEST_OS), free ports
+ * and its own page port, so the developer's daemon and databases are never touched.
+ */
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import net from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ENABLED = process.env.PGTR_GUEST_TESTS === "1";
+const realHome = join(homedir(), ".pgtr");
+const osLayer = process.env.PGTR_TEST_OS ?? join(realHome, "os", "pg18.ext4");
+const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.ts");
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const server = net.createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as net.AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs the OS layer)" : !existsSync(osLayer) ? `no OS layer at ${osLayer}` : false }, () => {
+  const home = mkdtempSync(join(tmpdir(), "pgtr-guests-"));
+  let env: Record<string, string> = {};
+  let port = 0;
+  let q: <T = Record<string, unknown>>(sql: string) => Promise<T[]>;
+
+  const pgtr = (...args: string[]): Promise<string> =>
+    new Promise((resolve, reject) => {
+      execFile(process.execPath, [CLI, "--project", "it", ...args], { env: { ...process.env, ...env }, maxBuffer: 8 << 20 }, (error, out, err) =>
+        error ? reject(new Error(`pgtr ${args.join(" ")} failed:\n${err}${out}`)) : resolve(String(out)),
+      );
+    });
+
+  /** Which batches the database `port` holds now, e.g. "A=3 B=4". */
+  const batches = async (p = port) => {
+    const { pgQuery } = await import("../src/guest.ts");
+    const rows = await pgQuery<{ k: string; n: number }>(p, "dev", "devdb", "select split_part(note, '-', 1) k, count(*)::int n from events group by 1 order by 1", 60);
+    return rows.map((r) => `${r.k}=${r.n}`).join(" ");
+  };
+  const state = async (db: string) => (JSON.parse(await pgtr("dbs", "--json")) as { name: string; state: string }[]).find((d) => d.name === db)?.state;
+
+  before(async () => {
+    mkdirSync(join(home, "os"), { recursive: true });
+    await new Promise<void>((resolve, reject) => execFile("cp", ["-c", osLayer, join(home, "os", "pg18.ext4")], (e) => (e ? reject(e) : resolve())));
+    if (existsSync(join(realHome, "pkg"))) symlinkSync(join(realHome, "pkg"), join(home, "pkg"));
+    port = await freePort();
+    // No Postgres tools on this PATH: everything pgtr itself needs runs inside its guests.
+    const bare = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)].join(":");
+    env = { PGTR_HOME: home, PGTR_PROJECT: "", PGTR_IDLE_MIN: "0.15", PGTR_UI_PORT: String(await freePort()), PATH: bare };
+    for (const tool of ["psql", "pg_dump", "pg_restore"])
+      assert.ok(bare.split(":").every((d) => !existsSync(join(d, tool))), `${tool} must not be on the test PATH`);
+    process.env.PGTR_HOME = home;
+    const { pgQuery } = await import("../src/guest.ts");
+    q = (sql) => pgQuery(port, "dev", "devdb", sql, 60);
+  });
+
+  after(async () => {
+    await pgtr("daemon", "status").catch(() => "");
+    const { daemon } = await import("../src/client.ts");
+    await daemon("/shutdown?guests=stop").catch(() => {});
+    await sleep(3000);
+  });
+
+  test("build an empty image, then one with a table", { timeout: 180_000 }, async () => {
+    await pgtr("image", "create", "base", "--user", "dev", "--db", "devdb");
+    await pgtr("branch", "work", "--from", "base");
+    assert.match(await pgtr("images"), /base[\s\S]*└ work/);
+  });
+
+  test("a time-travel database wakes on the first connection", { timeout: 120_000 }, async () => {
+    await pgtr("db", "add", "it-dev", "--port", String(port), "--image", "work", "--pitr");
+    await q("create table events (id serial primary key, note text)");
+    await q("insert into events(note) select 'A-' || g from generate_series(1, 3) g");
+    assert.equal(await state("it-dev"), "running");
+  });
+
+  let t1 = new Date();
+  test("marks and restores: exact to a mark, by time, and by time before a switch", { timeout: 300_000 }, async () => {
+    await pgtr("mark", "it-dev", "after A");
+    await q("insert into events(note) select 'B-' || g from generate_series(1, 4) g");
+    await sleep(1500);
+    t1 = new Date();
+    await sleep(1500);
+    await q("insert into events(note) select 'C-' || g from generate_series(1, 5) g");
+    assert.equal(await batches(), "A=3 B=4 C=5");
+
+    await pgtr("restore", "it-dev", "--to-mark", "after", "--as", "at-mark", "--checkout");
+    assert.equal(await batches(), "A=3");
+    await pgtr("db", "back", "it-dev");
+    assert.equal(await batches(), "A=3 B=4 C=5");
+
+    await pgtr("restore", "it-dev", "--to", t1.toISOString(), "--as", "at-t1", "--checkout");
+    assert.equal(await batches(), "A=3 B=4");
+    await q("insert into events(note) select 'D-' || g from generate_series(1, 6) g");
+    // t1 is before the switch, so this comes from `work`, not from `at-t1` (which has D now).
+    const out = await pgtr("restore", "it-dev", "--to", t1.toISOString(), "--as", "at-t1-again");
+    assert.match(out, /Restoring 'work'/);
+    assert.match(await pgtr("history", "it-dev"), /work[\s\S]*at-t1[\s\S]*after A/);
+  });
+
+  test("a connection that arrives while a branch pauses the database waits, then gets through", { timeout: 120_000 }, async () => {
+    const branching = pgtr("branch", "snap", "--from", "it-dev");
+    await sleep(300);
+    const started = Date.now();
+    assert.equal(await batches(), "A=3 B=4 D=6");
+    await branching;
+    assert.ok(Date.now() - started < 30_000);
+  });
+
+  test("an idle database stops and is snapshotted", { timeout: 120_000 }, async () => {
+    const before = (JSON.parse(await pgtr("history", "at-t1", "--json")) as { snapshots: unknown[] }).snapshots.length;
+    for (let i = 0; i < 60 && (await state("it-dev")) !== "stopped"; i++) await sleep(1000);
+    assert.equal(await state("it-dev"), "stopped");
+    const afterStop = (JSON.parse(await pgtr("history", "at-t1", "--json")) as { snapshots: unknown[] }).snapshots.length;
+    assert.equal(afterStop, before + 1);
+  });
+
+  test("a restarted daemon adopts the running guest", { timeout: 120_000 }, async () => {
+    await batches(); // wake it
+    const pid = (JSON.parse(readFileSync(join(home, "run", "it-dev", "instance.json"), "utf8")) as { pid: number }).pid;
+    const { daemon } = await import("../src/client.ts");
+    await daemon("/shutdown");
+    await sleep(1500);
+    await pgtr("up", "it-dev");
+    assert.equal((JSON.parse(readFileSync(join(home, "run", "it-dev", "instance.json"), "utf8")) as { pid: number }).pid, pid);
+    assert.equal(await batches(), "A=3 B=4 D=6");
+  });
+
+  test("Ctrl-C during pgtr run releases the database and stops its guest", { timeout: 120_000 }, async () => {
+    const { spawn } = await import("node:child_process");
+    const { readInstance } = await import("../src/guest.ts");
+    const child = spawn(process.execPath, [CLI, "--project", "it", "run", "it-dev", "--", "sleep", "60"], { env: { ...process.env, ...env }, stdio: "ignore" });
+    const id = `run-${child.pid}`;
+    for (let i = 0; i < 60 && !(await readInstance(id)); i++) await sleep(1000);
+    assert.ok(await readInstance(id), "the run's guest came up");
+    assert.equal(await state("it-dev"), "paused");
+    child.kill("SIGINT");
+    assert.equal(await new Promise((r) => child.once("exit", r)), 130);
+    assert.equal(await readInstance(id), null, "its guest is gone");
+    assert.notEqual(await state("it-dev"), "paused");
+    assert.equal(await batches(), "A=3 B=4 D=6");
+  });
+
+  test("diff: a mark against now (schema, counts, rows), and two images in throwaway guests", { timeout: 240_000 }, async () => {
+    await q("alter table events add column tag text");
+    await q("update events set note = 'A-changed' where id = 1");
+    const out = await pgtr("diff", "it-dev", "--to-mark", "after A", "--rows", "events");
+    assert.match(out, /a: it-dev at mark 'after A'\nb: it-dev/);
+    assert.match(out, /^\+ {4}tag text$/m);
+    assert.match(out, /public\.events {2}3 → 13 {3}\+10/);
+    assert.match(out, /public\.events \(compared on the 2 column\(s\) both have\)\n {2}10 added: [\d, ]+\n {2}0 removed\n {2}1 changed: 1$/m);
+    const images = await pgtr("diff", "base", "work", "--schema-only");
+    assert.match(images, /^\+CREATE TABLE public\.events \($/m);
+    assert.doesNotMatch(images, /Row counts/);
+    assert.doesNotMatch(await pgtr("images"), /diff-/, "the restored side is deleted");
+  });
+
+  test("pgtr new makes a running time-travel database in one go; doctor finds nothing wrong", { timeout: 180_000 }, async () => {
+    const p2 = await freePort();
+    const out = await pgtr("new", "quick", "--port", String(p2), "--user", "dev", "--db", "devdb");
+    assert.match(out, /quick is running with time travel: postgresql:\/\/dev@127\.0\.0\.1:\d+\/devdb/);
+    const { pgQuery } = await import("../src/guest.ts");
+    assert.deepEqual(await pgQuery(p2, "dev", "devdb", "select 1 as one", 60), [{ one: 1 }]);
+    assert.match(await pgtr("images"), /quick-base[\s\S]*└ quick/);
+    const doctor = await pgtr("doctor").catch((e: Error) => e.message);
+    assert.doesNotMatch(doctor, /✗/);
+  });
+
+  test("images from a dump file and from a URL, with no Postgres tools on the Mac", { timeout: 300_000 }, async () => {
+    const { guestExec, pgQuery } = await import("../src/guest.ts");
+    const { withGuest } = await import("../src/build.ts");
+    const expected = await batches(); // also wakes it-dev for the export
+    const exported = await guestExec("it-dev", "pg_dump -Fc -h 127.0.0.1 -U dev -d devdb -f /ctl/export.dump");
+    assert.equal(exported.code, 0, exported.err);
+    const file = join(home, "export.dump");
+    renameSync(join(home, "run", "it-dev", "export.dump"), file);
+    await pgtr("image", "create", "from-dump", "--user", "dev", "--db", "devdb", "--dump", file);
+    await pgtr("image", "create", "from-url", "--user", "dev", "--db", "devdb", "--url", `postgresql://dev@127.0.0.1:${port}/devdb`);
+    for (const image of ["from-dump", "from-url"]) {
+      const got = await withGuest("it", image, `check-${image}`, async (_url, p) =>
+        (await pgQuery<{ k: string; n: number }>(p, "dev", "devdb", "select split_part(note, '-', 1) k, count(*)::int n from events group by 1 order by 1", 60))
+          .map((r) => `${r.k}=${r.n}`)
+          .join(" "),
+      );
+      assert.equal(got, expected, image);
+    }
+  });
+
+  test("a changed sort order is noticed at start, reported by doctor, and fixed by reindex", { timeout: 300_000 }, async () => {
+    const { readMeta } = await import("../src/store.ts");
+    await q("update pg_database set datcollversion = '0.0' where datname = 'devdb'");
+    await pgtr("down", "it-dev");
+    await batches(); // restarts it, which records the drift
+    const image = (JSON.parse(await pgtr("dbs", "--json")) as { name: string; image: string }[]).find((d) => d.name === "it-dev")!.image;
+    assert.deepEqual(readMeta("it", image).collationDrift, ["devdb"]);
+    assert.match(await pgtr("doctor"), /sort order changed under devdb[\s\S]*pgtr reindex/);
+    assert.match(await pgtr("reindex", "it-dev"), /reindexed devdb/);
+    assert.equal(readMeta("it", image).collationDrift, undefined);
+    assert.doesNotMatch(await pgtr("doctor"), /sort order/);
+    assert.deepEqual(await q("select datcollversion = pg_database_collation_actual_version(oid) as ok from pg_database where datname = 'devdb'"), [{ ok: true }]);
+  });
+
+  test("clean-up offers the restores nobody served", { timeout: 60_000 }, async () => {
+    const { unservedRestores } = await import("../src/ops.ts");
+    assert.deepEqual((await unservedRestores("it-dev")).map((c) => c.name).sort(), ["at-t1-again"]);
+  });
+});

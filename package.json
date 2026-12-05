@@ -1,0 +1,41 @@
+{
+  "name": "pgtr",
+  "version": "0.2.0",
+  "description": "Postgres for local development with git-like branches and time travel, each database a file in an unkernel guest (Linux in WebAssembly).",
+  "license": "MIT",
+  "author": "Hao Wu",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "postgres",
+    "postgresql",
+    "branching",
+    "point-in-time-recovery",
+    "time-travel",
+    "development",
+    "unkernel",
+    "webassembly",
+    "apfs"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "bin": {
+    "pgtr": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "test:guests": "PGTR_GUEST_TESTS=1 node --test test/guests.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
