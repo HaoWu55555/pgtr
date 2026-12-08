@@ -17,7 +17,7 @@ import { takeSnapshot, snapshots } from "./snapshots.ts";
 import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, walDir, writeMeta, writeWalStat } from "./store.ts";
 import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts";
 
-export const UNKERNEL_VERSION = "0.3.0-261130-3ef745b";
+export const UNKERNEL_VERSION = "0.3.0-261207-8a09fc1";
 export const CLI = join(PKG, "node_modules", "unkernel", "dist", "cli.mjs");
 export const PG_BIN = "/usr/lib/postgresql/18/bin";
 export const NODE_ENV = { NODE_USE_ENV_PROXY: "1" };
