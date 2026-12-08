@@ -29,7 +29,8 @@
   "scripts": {
     "test": "node --test 'test/*.test.ts'",
     "test:guests": "PGTR_GUEST_TESTS=1 node --test test/guests.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "node bench/pg.ts"
   },
   "dependencies": {
     "postgres": "^3.4.7"

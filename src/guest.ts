@@ -17,7 +17,9 @@ import { takeSnapshot, snapshots } from "./snapshots.ts";
 import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, walDir, writeMeta, writeWalStat } from "./store.ts";
 import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts";
 
-export const UNKERNEL_VERSION = "0.3.0-261207-8a09fc1";
+export const PINNED_UNKERNEL = "0.3.0-261207-8a09fc1";
+/** PGTR_UNKERNEL_VERSION is for trying other versions in a scratch store (bench/pg.ts does). */
+export const UNKERNEL_VERSION = process.env.PGTR_UNKERNEL_VERSION || PINNED_UNKERNEL;
 export const CLI = join(PKG, "node_modules", "unkernel", "dist", "cli.mjs");
 export const PG_BIN = "/usr/lib/postgresql/18/bin";
 export const NODE_ENV = { NODE_USE_ENV_PROXY: "1" };
