@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { pgTimestamp, pickSnapshot } from "../src/pitr.ts";
 import { type Snapshot, prunePlan } from "../src/snapshots.ts";
 import { type Db, freeInternalPort } from "../src/store.ts";
-import { parseDuration, parseTime } from "../src/util.ts";
+import { parseDuration, parseTime, waitFor } from "../src/util.ts";
 
 const now = new Date("2026-12-02T12:00:00Z");
 const snap = (iso: string): Snapshot => ({ name: iso, path: `/x/${iso}.img`, takenAt: iso, reason: "stop" });
@@ -58,6 +58,19 @@ describe("prunePlan", () => {
   test("keeps everything inside the window", () => {
     assert.deepEqual(prunePlan(snaps, now.getTime(), 10 * day), []);
   });
+});
+
+test("waitFor stops at its deadline however slow each check is", async () => {
+  const started = Date.now();
+  const ok = await waitFor(() => new Promise<boolean>((done) => setTimeout(() => done(false), 300)), 1);
+  assert.equal(ok, false);
+  assert.ok(Date.now() - started < 1_800, `took ${Date.now() - started} ms`);
+});
+
+test("waitFor returns as soon as the check passes", async () => {
+  let calls = 0;
+  assert.equal(await waitFor(() => ++calls === 3, 5), true);
+  assert.equal(calls, 3);
 });
 
 test("freeInternalPort skips the ones in use", async () => {
