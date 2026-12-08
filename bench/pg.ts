@@ -27,7 +27,7 @@ const PKG_CACHE = join(HERE, ".cache");
 
 type Config = { version: string; runs: number; scale: number; cpus: number; mem: number; only: string[] };
 type Stat = { median: number; min: number; max: number; samples: number[] };
-type Workload = { name: string; unit: "ms" | "tps"; stat: Stat; hash?: string; note?: string };
+type Workload = { name: string; unit: "ms" | "tps"; stat?: Stat; hash?: string; note?: string; error?: string };
 type Result = { version: string; host: string; node: string; date: string; config: Config; setup: Record<string, number>; workloads: Workload[] };
 
 // --- The data set -------------------------------------------------------------------------------
@@ -152,7 +152,7 @@ const worker = async (config: Config) => {
   say(`booting (${config.cpus} CPUs, ${config.mem} MiB)`);
   [setup.boot_ms] = await timed(() => startInstance({ id, project, image: "db", port, quiet: true, cpus: config.cpus, mem: config.mem }));
   // A runaway query fails the run instead of hanging it.
-  const sql = postgres({ host: "127.0.0.1", port, user: "dev", database: "devdb", max: 1, onnotice: () => {}, connect_timeout: 30, connection: { statement_timeout: 600_000 } });
+  const sql = postgres({ host: "127.0.0.1", port, user: "dev", database: "devdb", max: 1, onnotice: () => {}, connect_timeout: 30, connection: { statement_timeout: 300_000 } });
   try {
     const data = schema(config.scale);
     say(`loading (scale ${config.scale}: ${data.customers} customers, ${data.orders} orders)`);
@@ -173,12 +173,19 @@ const worker = async (config: Config) => {
 
     for (const [name, query] of Object.entries(QUERIES)) {
       if (!want(name)) continue;
-      const rows = await sql.unsafe(query); // warm-up, and the rows to hash
-      const hash = createHash("sha256").update(JSON.stringify([...rows])).digest("hex").slice(0, 12);
-      const samples: number[] = [];
-      for (let i = 0; i < config.runs; i++) samples.push((await timed(() => sql.unsafe(query)))[0]);
-      workloads.push({ name, unit: "ms", stat: statOf(samples), hash });
-      say(`${name.padEnd(14)} ${median(samples).toFixed(1)} ms`);
+      // A failing or timed-out query is recorded and the run goes on to the next one.
+      try {
+        const rows = await sql.unsafe(query); // warm-up, and the rows to hash
+        const hash = createHash("sha256").update(JSON.stringify([...rows])).digest("hex").slice(0, 12);
+        const samples: number[] = [];
+        for (let i = 0; i < config.runs; i++) samples.push((await timed(() => sql.unsafe(query)))[0]);
+        workloads.push({ name, unit: "ms", stat: statOf(samples), hash });
+        say(`${name.padEnd(14)} ${median(samples).toFixed(1)} ms`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        workloads.push({ name, unit: "ms", error: message });
+        say(`${name.padEnd(14)} FAILED: ${message}`);
+      }
     }
 
     // Round trips: what the port forward and the guest's network stack add to each query.
@@ -262,7 +269,7 @@ const exec = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) =>
     child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited with ${code}`))));
   });
 
-const fmt = (w: Workload | undefined) => (!w ? "—" : w.unit === "tps" ? `${w.stat.median.toFixed(0)} tps` : `${w.stat.median.toFixed(1)} ms`);
+const fmt = (w: Workload | undefined) => (!w ? "—" : !w.stat ? "failed" : w.unit === "tps" ? `${w.stat.median.toFixed(0)} tps` : `${w.stat.median.toFixed(1)} ms`);
 
 const report = (results: Result[]) => {
   const names = [...new Set(results.flatMap((r) => r.workloads.map((w) => w.name)))];
@@ -291,7 +298,7 @@ const report = (results: Result[]) => {
     const first = ws[0];
     const last = ws.at(-1);
     if (ws.some((w) => w?.hash && first?.hash && w.hash !== first.hash)) mismatched.push(name);
-    const d = results.length > 1 && first && last ? `     ${delta(first.stat.median, last.stat.median, first.unit === "tps")}` : "";
+    const d = results.length > 1 && first?.stat && last?.stat ? `     ${delta(first.stat.median, last.stat.median, first.unit === "tps")}` : "";
     lines.push(`${name.padEnd(18)}${ws.map((w) => fmt(w).padStart(width)).join("")}${d}`);
   }
   console.log(`\nPostgres in a guest — median of ${base.config.runs} runs, scale ${base.config.scale}, ${base.config.cpus} CPUs, ${base.config.mem} MiB, ${base.host}\n`);
