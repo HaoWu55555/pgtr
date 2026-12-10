@@ -6,6 +6,10 @@
   `pg_restore` beside the guest's Postgres. `diff` dumps schemas there (always the server's version);
   imports (`image create`/`new` with `--dump`/`--url`) use the Mac's `pg_restore` 18+ when present —
   far faster on big dumps — and the guest otherwise. (`run` and `--run` still use your tools.)
+- **Branches start time travel ~10 s sooner.** A clean time-travel stop records its REDO segment in
+  the image's lineage, and copies inherit it, so a branch's first time-travel start snapshots itself
+  instead of booting once just to make a baseline. Built images end with one such run; the new
+  `pgtr image baseline <img>` gives an existing image one.
 - **Sort-order drift is caught.** Every start records databases whose collation version no longer
   matches the OS layer's glibc; `doctor` warns, and the new `pgtr reindex` fixes it.
 

@@ -48,8 +48,6 @@ export const imagesDir = (project: string) => join(projectDir(project), "images"
 export const imagePath = (project: string, name: string) => join(imagesDir(project), `${name}.img`);
 const metaPath = (project: string, name: string) => join(imagesDir(project), `${name}.json`);
 export const snapshotsDir = (project: string, image: string) => join(projectDir(project), "snapshots", image);
-/** Before WAL disks, archives were a host folder per image; still read, and moved onto the disk at the next start. */
-export const walDir = (project: string, image: string) => join(projectDir(project), "wal", image);
 /** The archive: an ext4 disk the guest mounts at /walarchive, and what it held at the last stop. */
 export const walDisk = (project: string, image: string) => join(projectDir(project), "wal", `${image}.ext4`);
 const walStatPath = (project: string, image: string) => join(projectDir(project), "wal", `${image}.json`);
@@ -73,6 +71,12 @@ export type ImageMeta = {
   restoredTo?: string | null;
   /** Databases whose sort order changed under them (an OS layer with a newer glibc): reindex them. */
   collationDrift?: string[];
+  /**
+   * Set while the image is exactly as a clean time-travel stop left it: that stop's REDO WAL segment.
+   * Copies inherit it, so a copy's first time-travel start snapshots itself instead of booting once
+   * just to make a baseline. Any start clears it.
+   */
+  baselineRedo?: string | null;
 };
 
 export const imageNames = (project: string): string[] =>
@@ -132,6 +136,7 @@ export const copyImage = async (project: string, from: string, to: string, via: 
     db: parent.db,
     lastUsedAt: null,
     pinned: false,
+    baselineRedo: parent.baselineRedo ?? null,
     ...extra,
   });
 };
@@ -139,7 +144,6 @@ export const copyImage = async (project: string, from: string, to: string, via: 
 /** Forgets an image's time-travel history: its snapshots and archived WAL. */
 export const clearHistory = async (project: string, name: string) => {
   await rm(snapshotsDir(project, name), { recursive: true, force: true });
-  await rm(walDir(project, name), { recursive: true, force: true });
   await rm(walDisk(project, name), { force: true });
   await rm(walStatPath(project, name), { force: true });
 };
@@ -148,10 +152,7 @@ export const clearHistory = async (project: string, name: string) => {
 export const removeImage = async (project: string, name: string) => {
   await rm(imagePath(project, name), { force: true });
   await rm(metaPath(project, name), { force: true });
-  await rm(snapshotsDir(project, name), { recursive: true, force: true });
-  await rm(walDir(project, name), { recursive: true, force: true });
-  await rm(walDisk(project, name), { force: true });
-  await rm(walStatPath(project, name), { force: true });
+  await clearHistory(project, name);
 };
 
 /** Sparse: it takes what the archive holds, up to its high-water mark (no TRIM gives space back). */
