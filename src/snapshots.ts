@@ -46,8 +46,7 @@ export const takeSnapshot = async (project: string, image: string, reason: strin
 };
 
 /** Which snapshots fall out of the retention window; the newest always stays. */
-export const prunePlan = (snaps: Snapshot[], now: number, keepMs: number): Snapshot[] =>
-  snaps.slice(0, -1).filter((s) => Date.parse(s.takenAt) < now - keepMs);
+export const prunePlan = (snaps: Snapshot[], now: number, keepMs: number): Snapshot[] => snaps.slice(0, -1).filter((s) => Date.parse(s.takenAt) < now - keepMs);
 
 /**
  * Drops snapshots past the retention. The WAL they needed goes at the image's next start, when the

@@ -99,7 +99,10 @@ export const bootArgs = async (o: BootOptions): Promise<string[]> => [
 export const portTaken = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => (socket.destroy(), resolve(true)));
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
     socket.once("error", () => resolve(false));
   });
 
@@ -170,8 +173,7 @@ export const runningInstances = async (): Promise<Instance[]> => {
   return found.filter((i): i is Instance => !!i);
 };
 
-export const instanceUsing = async (project: string, image: string) =>
-  (await runningInstances()).find((i) => i.project === project && i.image === image);
+export const instanceUsing = async (project: string, image: string) => (await runningInstances()).find((i) => i.project === project && i.image === image);
 
 /**
  * Each finished segment goes gzipped to the archive disk (mostly empty or full-page images, it
@@ -251,7 +253,10 @@ export const guestExec = async (id: string, script: string, { timeoutMs = 6 * 3_
   await rename(`${base}.tmp`, `${base}.sh`);
   const finished = await waitFor(() => existsSync(`${base}.code`) || !existsSync(join(ctl, "exec-ready")), timeoutMs / 1000);
   const read = (ext: string) => readFile(`${base}.${ext}`, "utf8").catch(() => "");
-  if (!finished || !existsSync(`${base}.code`)) throw new UserError(`a job in ${id} ${finished ? "was cut off: the guest stopped" : "timed out"}${(await read("err")) ? `:\n${(await read("err")).trim()}` : ""}`);
+  if (!finished || !existsSync(`${base}.code`))
+    throw new UserError(
+      `a job in ${id} ${finished ? "was cut off: the guest stopped" : "timed out"}${(await read("err")) ? `:\n${(await read("err")).trim()}` : ""}`,
+    );
   const result = { code: Number((await read("code")).trim()), out: await read("out"), err: await read("err") };
   for (const ext of ["running", "out", "err", "code"]) await rm(`${base}.${ext}`, { force: true });
   return result;
@@ -408,15 +413,19 @@ export const stopInstance = async (id: string, { snapshot = true, quiet = false,
   }
   await touchUsed(instance.project, instance.image);
   if (instance.pitr) {
-    const read = (file: string) => readFile(join(instanceDir(id), file), "utf8").then((t) => t.trim(), () => "");
+    const read = (file: string) =>
+      readFile(join(instanceDir(id), file), "utf8").then(
+        (t) => t.trim(),
+        () => "",
+      );
     const [segments = 0, newest = 0, bytes = 0] = (await read("walstat")).split(/\s+/).map(Number);
     if (segments) await writeWalStat(instance.project, instance.image, { segments, newest: new Date(newest * 1000).toISOString(), bytes });
     const redo = (await read("redo")) || undefined;
-    if (clean && redo && existsSync(join(instanceDir(id), "clean-stop"))) await writeMeta(instance.project, instance.image, { ...readMeta(instance.project, instance.image), baselineRedo: redo });
+    if (clean && redo && existsSync(join(instanceDir(id), "clean-stop")))
+      await writeMeta(instance.project, instance.image, { ...readMeta(instance.project, instance.image), baselineRedo: redo });
     if (snapshot) await takeSnapshot(instance.project, instance.image, reason, redo);
   }
   if (cleanup) await rm(instanceDir(id), { recursive: true, force: true });
   if (!quiet) log(`  ${id}  stopped`);
   return instance;
 };
-

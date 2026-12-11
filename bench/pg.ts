@@ -152,7 +152,16 @@ const worker = async (config: Config) => {
   say(`booting (${config.cpus} CPUs, ${config.mem} MiB)`);
   [setup.boot_ms] = await timed(() => startInstance({ id, project, image: "db", port, quiet: true, cpus: config.cpus, mem: config.mem }));
   // A runaway query fails the run instead of hanging it.
-  const sql = postgres({ host: "127.0.0.1", port, user: "dev", database: "devdb", max: 1, onnotice: () => {}, connect_timeout: 30, connection: { statement_timeout: 300_000 } });
+  const sql = postgres({
+    host: "127.0.0.1",
+    port,
+    user: "dev",
+    database: "devdb",
+    max: 1,
+    onnotice: () => {},
+    connect_timeout: 30,
+    connection: { statement_timeout: 300_000 },
+  });
   try {
     const data = schema(config.scale);
     say(`loading (scale ${config.scale}: ${data.customers} customers, ${data.orders} orders)`);
@@ -176,7 +185,10 @@ const worker = async (config: Config) => {
       // A failing or timed-out query is recorded and the run goes on to the next one.
       try {
         const rows = await sql.unsafe(query); // warm-up, and the rows to hash
-        const hash = createHash("sha256").update(JSON.stringify([...rows])).digest("hex").slice(0, 12);
+        const hash = createHash("sha256")
+          .update(JSON.stringify([...rows]))
+          .digest("hex")
+          .slice(0, 12);
         const samples: number[] = [];
         for (let i = 0; i < config.runs; i++) samples.push((await timed(() => sql.unsafe(query)))[0]);
         workloads.push({ name, unit: "ms", stat: statOf(samples), hash });
@@ -253,7 +265,14 @@ const runVersion = async (config: Config, osLayer: string): Promise<Result> => {
     mkdirSync(pkg, { recursive: true });
     symlinkSync(pkg, join(home, "pkg"));
     const out = join(home, "result.json");
-    const env = { ...process.env, PGTR_HOME: home, PGTR_UNKERNEL_VERSION: config.version, PGTR_PROJECT: "", BENCH_CONFIG: JSON.stringify(config), BENCH_OUT: out };
+    const env = {
+      ...process.env,
+      PGTR_HOME: home,
+      PGTR_UNKERNEL_VERSION: config.version,
+      PGTR_PROJECT: "",
+      BENCH_CONFIG: JSON.stringify(config),
+      BENCH_OUT: out,
+    };
     await exec(process.execPath, [fileURLToPath(import.meta.url), "--worker"], env);
     const { setup, workloads } = JSON.parse(readFileSync(out, "utf8")) as Pick<Result, "setup" | "workloads">;
     return { version: config.version, host: hostname(), node: process.version, date: new Date().toISOString(), config, setup, workloads };
@@ -269,7 +288,8 @@ const exec = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) =>
     child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited with ${code}`))));
   });
 
-const fmt = (w: Workload | undefined) => (!w ? "—" : !w.stat ? "failed" : w.unit === "tps" ? `${w.stat.median.toFixed(0)} tps` : `${w.stat.median.toFixed(1)} ms`);
+const fmt = (w: Workload | undefined) =>
+  !w ? "—" : !w.stat ? "failed" : w.unit === "tps" ? `${w.stat.median.toFixed(0)} tps` : `${w.stat.median.toFixed(1)} ms`;
 
 const report = (results: Result[]) => {
   const names = [...new Set(results.flatMap((r) => r.workloads.map((w) => w.name)))];
@@ -301,7 +321,9 @@ const report = (results: Result[]) => {
     const d = results.length > 1 && first?.stat && last?.stat ? `     ${delta(first.stat.median, last.stat.median, first.unit === "tps")}` : "";
     lines.push(`${name.padEnd(18)}${ws.map((w) => fmt(w).padStart(width)).join("")}${d}`);
   }
-  console.log(`\nPostgres in a guest — median of ${base.config.runs} runs, scale ${base.config.scale}, ${base.config.cpus} CPUs, ${base.config.mem} MiB, ${base.host}\n`);
+  console.log(
+    `\nPostgres in a guest — median of ${base.config.runs} runs, scale ${base.config.scale}, ${base.config.cpus} CPUs, ${base.config.mem} MiB, ${base.host}\n`,
+  );
   console.log(lines.join("\n"));
   if (results.some((r) => JSON.stringify(r.config) !== JSON.stringify({ ...base.config, version: r.version })))
     console.log("\nnote: the runs used different settings (runs/scale/cpus/mem); compare with care");
@@ -340,11 +362,21 @@ const main = async () => {
   if (!existsSync(osLayer)) throw new Error(`no OS layer at ${osLayer} — run pgtr setup, or set PGTR_TEST_OS`);
   // Read, not imported: importing src/ here would load the real store's paths.
   const pinned = /PINNED_UNKERNEL = "([^"]+)"/.exec(readFileSync(join(HERE, "..", "src", "guest.ts"), "utf8"))![1]!;
-  const versions = (values.unkernel ?? pinned).split(",").map((v) => v.trim()).filter(Boolean);
+  const versions = (values.unkernel ?? pinned)
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
   const results: Result[] = [];
   mkdirSync(RESULTS, { recursive: true });
   for (const version of versions) {
-    const config: Config = { version, runs: Number(values.runs), scale: Number(values.scale), cpus: Number(values.cpus), mem: Number(values.mem), only: values.only?.split(",") ?? [] };
+    const config: Config = {
+      version,
+      runs: Number(values.runs),
+      scale: Number(values.scale),
+      cpus: Number(values.cpus),
+      mem: Number(values.mem),
+      only: values.only?.split(",") ?? [],
+    };
     console.error(`\n== unkernel ${version}`);
     const result = await runVersion(config, osLayer);
     const file = join(RESULTS, `${result.date.replace(/[:.]/g, "-")}-${version}.json`);

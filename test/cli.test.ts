@@ -14,14 +14,20 @@ const images = join(home, "projects", "t", "images");
 mkdirSync(images, { recursive: true });
 const image = (name: string, parent: string | null) => {
   writeFileSync(join(images, `${name}.img`), name);
-  writeFileSync(join(images, `${name}.json`), JSON.stringify({ parent, parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: parent ? "branch" : "create", user: "dev", db: "devdb" }));
+  writeFileSync(
+    join(images, `${name}.json`),
+    JSON.stringify({ parent, parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: parent ? "branch" : "create", user: "dev", db: "devdb" }),
+  );
 };
 image("base", null);
 image("work", "base");
 // A second project with one database, for `url` without a name.
 mkdirSync(join(home, "projects", "solo", "images"), { recursive: true });
 writeFileSync(join(home, "projects", "solo", "images", "only.img"), "only");
-writeFileSync(join(home, "projects", "solo", "images", "only.json"), JSON.stringify({ parent: null, parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: "create", user: "app", db: "app" }));
+writeFileSync(
+  join(home, "projects", "solo", "images", "only.json"),
+  JSON.stringify({ parent: null, parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: "create", user: "app", db: "app" }),
+);
 writeFileSync(
   join(home, "dbs.json"),
   JSON.stringify({
@@ -58,7 +64,13 @@ describe("cli", () => {
     const r = await pgtr("images", "--json");
     assert.equal(r.code, 0);
     const rows = JSON.parse(r.out) as { name: string; parent: string | null; dbs: string[] }[];
-    assert.deepEqual(rows.map((x) => [x.name, x.parent, x.dbs]), [["base", null, ["plain"]], ["work", "base", ["t-dev"]]]);
+    assert.deepEqual(
+      rows.map((x) => [x.name, x.parent, x.dbs]),
+      [
+        ["base", null, ["plain"]],
+        ["work", "base", ["t-dev"]],
+      ],
+    );
   });
   test("images draws the tree", async () => {
     const r = await pgtr("images");
@@ -88,7 +100,10 @@ describe("cli", () => {
     assert.equal((await pgtr("branch", "copy1", "--from", "t-dev")).code, 0);
     assert.equal((await pgtr("pin", "copy1")).code, 0);
     const rows = JSON.parse((await pgtr("images", "--json")).out) as { name: string; parent: string; pinned?: boolean }[];
-    assert.deepEqual(rows.find((x) => x.name === "copy1"), { ...rows.find((x) => x.name === "copy1"), parent: "work", pinned: true });
+    assert.deepEqual(
+      rows.find((x) => x.name === "copy1"),
+      { ...rows.find((x) => x.name === "copy1"), parent: "work", pinned: true },
+    );
   });
   test("history of a database before its journal exists", async () => {
     const r = await pgtr("history", "t-dev");

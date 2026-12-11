@@ -259,9 +259,9 @@ const tree = (rows, p) => {
     const kids = rows.filter((c) => c.treeParent === row.name);
     const open = isOpen(p, row, kids);
     out.push({ row, depth, kids: kids.length, open });
-    if (open) kids.forEach((c) => walk(c, depth + 1));
+    if (open) for (const c of kids) walk(c, depth + 1);
   };
-  rows.filter((r) => !r.treeParent).forEach((r) => walk(r, 0));
+  for (const r of rows.filter((r) => !r.treeParent)) walk(r, 0);
   return out;
 };
 
@@ -457,7 +457,7 @@ views.log = async () => {
 const route = () => {
   const [, view = "", a, b] = location.hash.split("/").map(decodeURIComponent);
   const name = { "": "dbs", images: "images", time: "time", storage: "storage", log: "log" }[view] ?? "dbs";
-  document.querySelectorAll("#nav a").forEach((el) => el.classList.toggle("on", el.getAttribute("href") === `#/${view}`));
+  for (const el of document.querySelectorAll("#nav a")) el.classList.toggle("on", el.getAttribute("href") === `#/${view}`);
   return { name, a, b };
 };
 

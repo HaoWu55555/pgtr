@@ -34,7 +34,9 @@ const freePort = () =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs the OS layer)" : !existsSync(osLayer) ? `no OS layer at ${osLayer}` : false }, () => {
+describe("real guests", {
+  skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs the OS layer)" : !existsSync(osLayer) ? `no OS layer at ${osLayer}` : false,
+}, () => {
   const home = mkdtempSync(join(tmpdir(), "pgtr-guests-"));
   let env: Record<string, string> = {};
   let port = 0;
@@ -50,7 +52,13 @@ describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs 
   /** Which batches the database `port` holds now, e.g. "A=3 B=4". */
   const batches = async (p = port) => {
     const { pgQuery } = await import("../src/guest.ts");
-    const rows = await pgQuery<{ k: string; n: number }>(p, "dev", "devdb", "select split_part(note, '-', 1) k, count(*)::int n from events group by 1 order by 1", 60);
+    const rows = await pgQuery<{ k: string; n: number }>(
+      p,
+      "dev",
+      "devdb",
+      "select split_part(note, '-', 1) k, count(*)::int n from events group by 1 order by 1",
+      60,
+    );
     return rows.map((r) => `${r.k}=${r.n}`).join(" ");
   };
   const state = async (db: string) => (JSON.parse(await pgtr("dbs", "--json")) as { name: string; state: string }[]).find((d) => d.name === db)?.state;
@@ -64,7 +72,10 @@ describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs 
     const bare = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)].join(":");
     env = { PGTR_HOME: home, PGTR_PROJECT: "", PGTR_IDLE_MIN: "0.15", PGTR_UI_PORT: String(await freePort()), PATH: bare };
     for (const tool of ["psql", "pg_dump", "pg_restore"])
-      assert.ok(bare.split(":").every((d) => !existsSync(join(d, tool))), `${tool} must not be on the test PATH`);
+      assert.ok(
+        bare.split(":").every((d) => !existsSync(join(d, tool))),
+        `${tool} must not be on the test PATH`,
+      );
     process.env.PGTR_HOME = home;
     const { pgQuery } = await import("../src/guest.ts");
     q = (sql) => pgQuery(port, "dev", "devdb", sql, 60);
@@ -123,7 +134,10 @@ describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs 
     const sql = (s: string) => pgQuery(p, "dev", "devdb", s, 60);
     await pgtr("db", "add", "inh-dev", "--port", String(p), "--image", "inh", "--pitr");
     await sql("create table events (id serial primary key, note text)");
-    assert.deepEqual(snapshots("it", "inh").map((s) => s.reason), ["inherited baseline"]);
+    assert.deepEqual(
+      snapshots("it", "inh").map((s) => s.reason),
+      ["inherited baseline"],
+    );
 
     await sql("insert into events(note) select 'A-' || g from generate_series(1, 3) g");
     await pgtr("mark", "inh-dev", "inh after A");
@@ -233,7 +247,9 @@ describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs 
     assert.match(await pgtr("reindex", "it-dev"), /reindexed devdb/);
     assert.equal(readMeta("it", image).collationDrift, undefined);
     assert.doesNotMatch(await pgtr("doctor"), /sort order/);
-    assert.deepEqual(await q("select datcollversion = pg_database_collation_actual_version(oid) as ok from pg_database where datname = 'devdb'"), [{ ok: true }]);
+    assert.deepEqual(await q("select datcollversion = pg_database_collation_actual_version(oid) as ok from pg_database where datname = 'devdb'"), [
+      { ok: true },
+    ]);
   });
 
   test("clean-up offers the restores nobody served", { timeout: 60_000 }, async () => {

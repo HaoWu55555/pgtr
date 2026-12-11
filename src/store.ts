@@ -50,8 +50,7 @@ export const DAEMON_OUT = join(STORE, "daemon.out");
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/;
 
-export const checkName = (kind: string, name: string): string =>
-  NAME.test(name) ? name : fail(`bad ${kind} name '${name}' (a-z 0-9 . _ -)`);
+export const checkName = (kind: string, name: string): string => (NAME.test(name) ? name : fail(`bad ${kind} name '${name}' (a-z 0-9 . _ -)`));
 
 /** A name the user picks for something new; `.building` is what an image is called while it's made. */
 export const checkNewName = (kind: string, name: string): string =>
@@ -188,11 +187,9 @@ export type WalStat = { segments: number; newest: string | null; bytes: number }
 export const readWalStat = (project: string, image: string): WalStat | null =>
   existsSync(walStatPath(project, image)) ? (JSON.parse(readFileSync(walStatPath(project, image), "utf8")) as WalStat) : null;
 
-export const writeWalStat = (project: string, image: string, stat: WalStat) =>
-  writeFile(walStatPath(project, image), `${JSON.stringify(stat)}\n`);
+export const writeWalStat = (project: string, image: string, stat: WalStat) => writeFile(walStatPath(project, image), `${JSON.stringify(stat)}\n`);
 
-export const projects = (): string[] =>
-  existsSync(join(STORE, "projects")) ? readdirSync(join(STORE, "projects")).sort() : [];
+export const projects = (): string[] => (existsSync(join(STORE, "projects")) ? readdirSync(join(STORE, "projects")).sort() : []);
 
 // --- Registry ---------------------------------------------------------------
 
@@ -209,8 +206,7 @@ export type Db = {
   pitr: boolean;
 };
 
-export const readRegistry = (): Record<string, Db> =>
-  existsSync(REGISTRY) ? (JSON.parse(readFileSync(REGISTRY, "utf8")) as Record<string, Db>) : {};
+export const readRegistry = (): Record<string, Db> => (existsSync(REGISTRY) ? (JSON.parse(readFileSync(REGISTRY, "utf8")) as Record<string, Db>) : {});
 
 export const writeRegistry = async (dbs: Record<string, Db>) => {
   await mkdir(STORE, { recursive: true });

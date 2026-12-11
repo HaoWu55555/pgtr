@@ -190,7 +190,13 @@ const main = async () => {
 
     case "reset": {
       const plan = ops.resetPlan(project, arg("image|db"), values.from);
-      if (!(await confirm(`Replace '${plan.image}' with a fresh copy of '${plan.parent}'? Its data${plan.losesHistory ? " and time-travel history" : ""} are lost`, !!values.yes))) return log("nothing changed");
+      if (
+        !(await confirm(
+          `Replace '${plan.image}' with a fresh copy of '${plan.parent}'? Its data${plan.losesHistory ? " and time-travel history" : ""} are lost`,
+          !!values.yes,
+        ))
+      )
+        return log("nothing changed");
       await ops.resetImage(project, plan);
       log(`'${plan.image}' ← fresh copy of '${plan.parent}'`);
       if (plan.db && config.migrate) {
@@ -254,7 +260,11 @@ const main = async () => {
     }
 
     case "up": {
-      const names = positionals.slice(1).length ? positionals.slice(1) : Object.values(readRegistry()).filter((d) => d.project === project).map((d) => d.name);
+      const names = positionals.slice(1).length
+        ? positionals.slice(1)
+        : Object.values(readRegistry())
+            .filter((d) => d.project === project)
+            .map((d) => d.name);
       await ensureDaemon();
       await daemon("/reload");
       for (const name of names) {
@@ -266,7 +276,11 @@ const main = async () => {
     }
 
     case "down": {
-      const names = positionals.slice(1).length ? positionals.slice(1) : Object.values(readRegistry()).filter((d) => d.project === project).map((d) => d.name);
+      const names = positionals.slice(1).length
+        ? positionals.slice(1)
+        : Object.values(readRegistry())
+            .filter((d) => d.project === project)
+            .map((d) => d.name);
       if (!(await daemonUp())) return log("the daemon isn't running — nothing is up");
       for (const name of names) {
         await daemon(`/stop?id=${requireDb(name).name}`);
@@ -277,7 +291,11 @@ const main = async () => {
 
     case "reindex": {
       const done = await ops.reindex(project, arg("db|image"));
-      return log(done.databases.length ? `reindexed ${done.databases.join(", ")} in '${done.image}' and recorded the new sort order` : `'${done.image}' needs no reindex — its sort order matches the OS layer`);
+      return log(
+        done.databases.length
+          ? `reindexed ${done.databases.join(", ")} in '${done.image}' and recorded the new sort order`
+          : `'${done.image}' needs no reindex — its sort order matches the OS layer`,
+      );
     }
 
     case "mark": {
@@ -293,7 +311,9 @@ const main = async () => {
       if (values.json) return log(JSON.stringify(h, null, 2));
       if (!h.snapshots.length) return log(`'${image}' has no time-travel history (pgtr db set <db> --pitr turns it on)`);
       log(`'${image}' can go back to any moment from ${localTime(h.from!)} to ${h.live ? "now" : localTime(h.to!)}`);
-      const wal = h.wal ? `${h.wal.segments} archived WAL segment(s)${h.wal.bytes ? `, ${(h.wal.bytes / 2 ** 20).toFixed(1)} MB gzipped` : ""}${h.live ? " at the last stop" : ""}` : "archive figures come at the next stop";
+      const wal = h.wal
+        ? `${h.wal.segments} archived WAL segment(s)${h.wal.bytes ? `, ${(h.wal.bytes / 2 ** 20).toFixed(1)} MB gzipped` : ""}${h.live ? " at the last stop" : ""}`
+        : "archive figures come at the next stop";
       log(`  ${h.snapshots.length} snapshot(s), ${wal} · kept ${process.env.PGTR_PITR_DAYS ?? 3} days\n`);
       for (const s of h.snapshots) log(`  ${localTime(s.takenAt)}  ${s.reason}`);
       return;
@@ -330,7 +350,16 @@ const main = async () => {
       if (!parent) {
         // A base kept beside it, so `reset` has something to go back to.
         parent = `${name}-base`;
-        await createImage({ project, name: parent, force: false, user: values.user ?? "postgres", db: values.db ?? "postgres", dump: values.dump ? resolve(values.dump) : undefined, url: values.url, quiesce: q });
+        await createImage({
+          project,
+          name: parent,
+          force: false,
+          user: values.user ?? "postgres",
+          db: values.db ?? "postgres",
+          dump: values.dump ? resolve(values.dump) : undefined,
+          url: values.url,
+          quiesce: q,
+        });
       }
       await ops.branchImage(project, parent, name);
       const added = await ops.addDb({ name, project, port, image: name, pitr: !values["no-pitr"] });
@@ -343,14 +372,19 @@ const main = async () => {
       return cmdStatus();
 
     case "completion":
-      if (sub !== "zsh") fail("usage: pgtr completion zsh   (then eval \"$(pgtr completion zsh)\" in ~/.zshrc)");
+      if (sub !== "zsh") fail('usage: pgtr completion zsh   (then eval "$(pgtr completion zsh)" in ~/.zshrc)');
       return log(ZSH_COMPLETION);
 
     case "_complete": {
       // Names for the shell's completion; quiet on any problem so a broken store never breaks typing.
       try {
         if (sub === "dbs") log(Object.keys(readRegistry()).join("\n"));
-        else if (sub === "images") log(projects().flatMap((p) => imageNames(p)).join("\n"));
+        else if (sub === "images")
+          log(
+            projects()
+              .flatMap((p) => imageNames(p))
+              .join("\n"),
+          );
       } catch {
         // nothing to offer
       }
@@ -365,7 +399,10 @@ const main = async () => {
         await sweep(left);
       }
       const issues = await checks(live);
-      if (!issues.length) return log(`all good — ${Object.keys(readRegistry()).length} database(s), daemon ${live ? "running" : "not running"}, ${(freeBytes().free / 2 ** 30).toFixed(0)} GB free`);
+      if (!issues.length)
+        return log(
+          `all good — ${Object.keys(readRegistry()).length} database(s), daemon ${live ? "running" : "not running"}, ${(freeBytes().free / 2 ** 30).toFixed(0)} GB free`,
+        );
       for (const i of issues) log(`${i.level === "error" ? "✗" : "!"} ${i.title}${i.fix ? `\n    fix: ${i.fix}` : ""}`);
       if (issues.some((i) => i.level === "error")) process.exitCode = 1;
       return;
@@ -387,10 +424,15 @@ const main = async () => {
         case "off":
           return daemonOff();
         case "status": {
-          if (!(await daemonUp())) return log(`daemon: not running${agentInstalled() ? " (its LaunchAgent should restart it — see " + DAEMON_LOG + ")" : " — pgtr up starts it, pgtr daemon on starts it at login"}`);
+          if (!(await daemonUp()))
+            return log(
+              `daemon: not running${agentInstalled() ? ` (its LaunchAgent should restart it — see ${DAEMON_LOG})` : " — pgtr up starts it, pgtr daemon on starts it at login"}`,
+            );
           log(`daemon: running${agentInstalled() ? " · starts at login" : ""} · ${STORE}\n`);
           for (const e of await endpoints())
-            log(`  ${e.name.padEnd(22)} :${String(e.port).padEnd(6)} ${e.state.padEnd(9)} ${e.project}/${e.image}${e.pitr ? " · pitr" : ""}${e.connections ? `  (${e.connections} conn)` : ""}`);
+            log(
+              `  ${e.name.padEnd(22)} :${String(e.port).padEnd(6)} ${e.state.padEnd(9)} ${e.project}/${e.image}${e.pitr ? " · pitr" : ""}${e.connections ? `  (${e.connections} conn)` : ""}`,
+            );
           return;
         }
         default:
@@ -450,7 +492,13 @@ const cmdDb = async (project: string, sub: string | undefined, name: string | un
       if (v.pitr) change.pitr = true;
       if (v["no-pitr"]) change.pitr = false;
       await ops.setDb(db.name, change);
-      return log(`${db.name}  ${Object.entries(change).map(([k, val]) => `${k}=${val}`).join("  ") || "unchanged"}`);
+      return log(
+        `${db.name}  ${
+          Object.entries(change)
+            .map(([k, val]) => `${k}=${val}`)
+            .join("  ") || "unchanged"
+        }`,
+      );
     }
     case "back": {
       const done = await ops.serveBack(name ?? fail("usage: pgtr db back <name>"));
@@ -471,11 +519,20 @@ const cmdDb = async (project: string, sub: string | undefined, name: string | un
 const cmdDbs = async (project: string, all: boolean, json: boolean) => {
   const live = (await daemonUp()) ? new Map((await endpoints()).map((e) => [e.name, e])) : null;
   const list = Object.values(readRegistry()).filter((d) => all || d.project === project);
-  if (json) return log(JSON.stringify(list.map((d) => ({ ...d, state: live?.get(d.name)?.state ?? "stopped", connections: live?.get(d.name)?.connections ?? 0 })), null, 2));
+  if (json)
+    return log(
+      JSON.stringify(
+        list.map((d) => ({ ...d, state: live?.get(d.name)?.state ?? "stopped", connections: live?.get(d.name)?.connections ?? 0 })),
+        null,
+        2,
+      ),
+    );
   if (!list.length) return log(`no databases in project '${project}' — pgtr db add <name> --port N --image <img>`);
   for (const d of list) {
     const e = live?.get(d.name);
-    log(`  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${(e?.state ?? "stopped").padEnd(9)} ${all ? `${d.project}/` : ""}${d.image}${d.pitr ? " · pitr" : ""}${e?.connections ? `  (${e.connections} conn)` : ""}`);
+    log(
+      `  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${(e?.state ?? "stopped").padEnd(9)} ${all ? `${d.project}/` : ""}${d.image}${d.pitr ? " · pitr" : ""}${e?.connections ? `  (${e.connections} conn)` : ""}`,
+    );
   }
   if (!live) log("\n(daemon not running — pgtr up starts it)");
 };
@@ -484,7 +541,14 @@ const cmdDbs = async (project: string, all: boolean, json: boolean) => {
 
 const cmdImages = async (project: string, json: boolean) => {
   const rows = await ops.listImages(project);
-  if (json) return log(JSON.stringify(rows.map(({ treeParent: _t, bytes: _b, parentRebuilt: _p, ...row }) => row), null, 2));
+  if (json)
+    return log(
+      JSON.stringify(
+        rows.map(({ treeParent: _t, bytes: _b, parentRebuilt: _p, ...row }) => row),
+        null,
+        2,
+      ),
+    );
   if (!rows.length) return log(`no images in project '${project}' — pgtr image create <name>`);
   const size = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)}G` : `${Math.round(bytes / 2 ** 20)}M`);
   const line = (row: ops.ImageRow, depth: number) => {
@@ -522,7 +586,34 @@ const printDbHistory = async (name: string) => {
   if (h.previous) log(`\npgtr db back ${name}   serves '${h.previous}' again`);
 };
 
-const COMMANDS = ["setup", "new", "status", "image", "images", "branch", "reset", "rm", "pin", "unpin", "gc", "run", "db", "dbs", "url", "up", "down", "history", "mark", "restore", "diff", "daemon", "ui", "doctor", "reindex", "completion"];
+const COMMANDS = [
+  "setup",
+  "new",
+  "status",
+  "image",
+  "images",
+  "branch",
+  "reset",
+  "rm",
+  "pin",
+  "unpin",
+  "gc",
+  "run",
+  "db",
+  "dbs",
+  "url",
+  "up",
+  "down",
+  "history",
+  "mark",
+  "restore",
+  "diff",
+  "daemon",
+  "ui",
+  "doctor",
+  "reindex",
+  "completion",
+];
 
 const ZSH_COMPLETION = `#compdef pgtr
 _pgtr() {
@@ -532,11 +623,11 @@ _pgtr() {
     return
   fi
   case $cmd in
-    db) (( CURRENT == 3 )) && compadd -- add set back rm || compadd -- \$(pgtr _complete dbs) ;;
+    db) (( CURRENT == 3 )) && compadd -- add set back rm || compadd -- $(pgtr _complete dbs) ;;
     daemon) compadd -- on off status run ;;
-    url|up|down|mark) compadd -- \$(pgtr _complete dbs) ;;
-    history|restore|diff|reindex) compadd -- \$(pgtr _complete dbs) \$(pgtr _complete images) ;;
-    rm|pin|unpin|run|branch|reset) compadd -- \$(pgtr _complete images) \$(pgtr _complete dbs) ;;
+    url|up|down|mark) compadd -- $(pgtr _complete dbs) ;;
+    history|restore|diff|reindex) compadd -- $(pgtr _complete dbs) $(pgtr _complete images) ;;
+    rm|pin|unpin|run|branch|reset) compadd -- $(pgtr _complete images) $(pgtr _complete dbs) ;;
     completion) compadd -- zsh ;;
   esac
 }
@@ -544,13 +635,19 @@ compdef _pgtr pgtr`;
 
 const cmdStatus = async () => {
   const live = (await daemonUp()) ? new Map((await endpoints()).map((e) => [e.name, e])) : null;
-  log(live ? `daemon running${agentInstalled() ? ", starts at login" : ""} · http://127.0.0.1:${process.env.PGTR_UI_PORT ?? 7433}/ · ${STORE}` : `daemon not running — pgtr up starts it${agentInstalled() ? "" : ", pgtr daemon on starts it at login"}`);
+  log(
+    live
+      ? `daemon running${agentInstalled() ? ", starts at login" : ""} · http://127.0.0.1:${process.env.PGTR_UI_PORT ?? 7433}/ · ${STORE}`
+      : `daemon not running — pgtr up starts it${agentInstalled() ? "" : ", pgtr daemon on starts it at login"}`,
+  );
   const dbs = Object.values(readRegistry()).sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
   if (dbs.length) log("");
   for (const d of dbs) {
     const e = live?.get(d.name);
     const state = e && !e.listening ? "no port" : e?.lastError ? "failing" : (e?.state ?? "stopped");
-    log(`  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${state.padEnd(9)} ${`${d.project}/${d.image}`.padEnd(34)}${d.pitr ? " time travel" : ""}${e?.connections ? `  ${e.connections} conn` : ""}`);
+    log(
+      `  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${state.padEnd(9)} ${`${d.project}/${d.image}`.padEnd(34)}${d.pitr ? " time travel" : ""}${e?.connections ? `  ${e.connections} conn` : ""}`,
+    );
   }
   if (!dbs.length) log("\nno databases yet — pgtr new <db> --port N");
   const { free } = freeBytes();
@@ -561,7 +658,8 @@ const cmdStatus = async () => {
 const cmdGc = async (project: string, older: string, yes: boolean) => {
   const stale = await ops.gcPlan(project, older);
   const { pruned } = await ops.gcRun(project, yes ? stale.map((s) => s.name) : []);
-  if (pruned) log(`pruned ${pruned} snapshot(s) past the ${process.env.PGTR_PITR_DAYS ?? 3}-day time-travel window (their WAL goes at each image's next start)`);
+  if (pruned)
+    log(`pruned ${pruned} snapshot(s) past the ${process.env.PGTR_PITR_DAYS ?? 3}-day time-travel window (their WAL goes at each image's next start)`);
   if (!stale.length) return log(`no image unused for more than ${older}`);
   for (const s of stale) log(`  ${s.name.padEnd(28)} ${s.reason.padEnd(26)} ${s.lastUsedAt ? `used ${ago(s.lastUsedAt)}` : `created ${ago(s.createdAt)}`}`);
   log(yes ? `\ndeleted ${stale.length} image(s)` : `\n${stale.length} image(s) to clean up. --yes deletes them (permanently).`);

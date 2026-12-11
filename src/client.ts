@@ -98,7 +98,8 @@ const domain = () => `gui/${process.getuid?.() ?? 501}`;
 const bootout = () => run(["launchctl", "bootout", `${domain()}/${LABEL}`], { quiet: true, allowFailure: true });
 
 /** Text for a plist <string>: paths may hold &, < or >, which would break the XML. */
-export const xmlEscape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+export const xmlEscape = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 export const xmlUnescape = (text: string) =>
   text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name]!);
 
@@ -140,7 +141,9 @@ export const agentPlist = (node: string, env: Record<string, string>): string =>
   <key>ProgramArguments</key>
   <array>${[node, CLI_PATH, "daemon", "run"].map(str).join("")}</array>
   <key>EnvironmentVariables</key>
-  <dict>${Object.entries(env).map(([k, v]) => `<key>${xmlEscape(k)}</key>${str(v)}`).join("")}</dict>
+  <dict>${Object.entries(env)
+    .map(([k, v]) => `<key>${xmlEscape(k)}</key>${str(v)}`)
+    .join("")}</dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>AbandonProcessGroup</key><true/>
