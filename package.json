@@ -38,12 +38,15 @@
     "test": "node --test 'test/*.test.ts'",
     "test:guests": "PGTR_GUEST_TESTS=1 node --test test/guests.test.ts",
     "typecheck": "tsc --noEmit",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "bench": "node bench/pg.ts"
   },
   "dependencies": {
     "postgres": "^3.4.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
   }
