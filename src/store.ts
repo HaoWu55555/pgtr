@@ -11,25 +11,39 @@
  *   projects/<p>/wal/<i>/              its archived WAL
  */
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { mkdir, rename, rm, truncate, writeFile } from "node:fs/promises";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { link, mkdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { UserError, fail, isAlive } from "./util.ts";
+import { UserError, fail, isAlive, sleep } from "./util.ts";
 
 export const STORE = process.env.PGTR_HOME ?? join(homedir(), ".pgtr");
 export const OS_LAYER = join(STORE, "os", "pg18.ext4");
 export const PKG = join(STORE, "pkg");
 export const RUNS = join(STORE, "run");
 export const REGISTRY = join(STORE, "dbs.json");
-/** macOS cuts unix socket paths at 104 bytes, so a deep PGTR_HOME gets its socket in /tmp. */
+/**
+ * The user's own temporary folder (/var/folders/…/T), from the system rather than $TMPDIR, so the CLI
+ * and the login agent agree; /tmp, which any user can write to, only if there is none.
+ */
+const userTempDir = (): string => {
+  try {
+    const dir = execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (dir && existsSync(dir)) return dir;
+  } catch {
+    // Not macOS, or no getconf: fall through.
+  }
+  return "/tmp";
+};
+
+/** macOS cuts unix socket paths at 104 bytes, so a deep PGTR_HOME gets its socket in the user's temp folder. */
 export const DAEMON_SOCK =
   Buffer.byteLength(join(STORE, "daemon.sock")) < 100
     ? join(STORE, "daemon.sock")
-    : join("/tmp", `pgtr-${createHash("sha256").update(STORE).digest("hex").slice(0, 12)}.sock`);
+    : join(userTempDir(), `pgtr-${createHash("sha256").update(STORE).digest("hex").slice(0, 12)}.sock`);
 export const DAEMON_LOG = join(STORE, "daemon.log");
 /** What the daemon process prints itself (crash traces); its log lines go to DAEMON_LOG. */
 export const DAEMON_OUT = join(STORE, "daemon.out");
@@ -205,6 +219,93 @@ export const writeRegistry = async (dbs: Record<string, Db>) => {
   await rename(tmp, REGISTRY);
 };
 
+const errno = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
+
+/**
+ * Who holds a lock file, read through one descriptor so the pid, inode and age are the same file's;
+ * null when there is no lock (its owner released it meanwhile). pgtr writes a lock whole, so an
+ * empty one (pid 0) only comes from an older pgtr, and counts as held until it's 10 s old.
+ */
+export const readLock = (lock: string): { pid: number; ino: number; ageMs: number } | null => {
+  let fd: number;
+  try {
+    fd = openSync(lock, "r");
+  } catch (error) {
+    if (errno(error) === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const st = fstatSync(fd);
+    return { pid: Number(readFileSync(fd, "utf8").trim() || 0), ino: st.ino, ageMs: Date.now() - st.mtimeMs };
+  } finally {
+    closeSync(fd);
+  }
+};
+
+/** Its owner is gone: a dead pid, or an empty lock older than 10 s. */
+const stale = (held: { pid: number; ageMs: number }) => (held.pid ? !isAlive(held.pid) : held.ageMs > 10_000);
+
+/**
+ * Creates `lock` holding this pid, or returns false if it exists. The pid is written to a file of
+ * our own first and linked into place, so a lock is never seen empty.
+ */
+const createLock = async (lock: string): Promise<boolean> => {
+  const mine = `${lock}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  await writeFile(mine, String(process.pid));
+  try {
+    await link(mine, lock);
+    return true;
+  } catch (error) {
+    if (errno(error) === "EEXIST") return false;
+    throw error;
+  } finally {
+    await rm(mine, { force: true });
+  }
+};
+
+/**
+ * Deletes a lock whose owner is gone, and only that one. Deleting by path is unsafe when two
+ * processes see the same dead owner: the second would delete the lock the first just took. So
+ * clearing takes `<lock>.clearing` first, and under it deletes the lock only if it is still the same
+ * file (inode) with the same owner; nobody else can replace a lock that exists. Returns whether it
+ * got to look; if another process is clearing, the caller waits and tries again.
+ */
+export const clearStaleLock = async (lock: string, held: { pid: number; ino: number }): Promise<boolean> => {
+  const guard = `${lock}.clearing`;
+  if (!(await createLock(guard))) {
+    // A clearer that died mid-way leaves its guard; the next one drops it.
+    const clearer = readLock(guard);
+    if (clearer?.pid && !isAlive(clearer.pid)) await rm(guard, { force: true });
+    return false;
+  }
+  try {
+    const now = readLock(lock);
+    if (now && now.ino === held.ino && now.pid === held.pid) await rm(lock, { force: true });
+    return true;
+  } finally {
+    await rm(guard, { force: true });
+  }
+};
+
+/**
+ * Takes `lock` for this process: null once it's ours, else the pid of the live process holding it
+ * after `waitSec`. A lock whose owner is gone is cleared and taken.
+ */
+export const acquireLock = async (lock: string, waitSec = 0): Promise<number | null> => {
+  const deadline = Date.now() + waitSec * 1000;
+  for (;;) {
+    if (await createLock(lock)) return null;
+    const held = readLock(lock);
+    if (!held) continue; // released meanwhile: try again at once
+    if (stale(held)) {
+      if (!(await clearStaleLock(lock, held))) await sleep(10);
+      continue;
+    }
+    if (Date.now() >= deadline) return held.pid;
+    await sleep(50);
+  }
+};
+
 /**
  * Read, change and write the registry under a lock, so the CLI and the browser view changing it at
  * once can't lose an edit. A lock whose owner is gone is taken over; `fn` may throw to change nothing.
@@ -212,17 +313,8 @@ export const writeRegistry = async (dbs: Record<string, Db>) => {
 export const updateRegistry = async <T>(fn: (dbs: Record<string, Db>) => T | Promise<T>): Promise<T> => {
   await mkdir(STORE, { recursive: true });
   const lock = `${REGISTRY}.lock`;
-  for (let tries = 0; ; tries++) {
-    try {
-      await writeFile(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch {
-      const owner = Number(readFileSync(lock, "utf8").trim() || 0);
-      if (owner && !isAlive(owner)) await rm(lock, { force: true });
-      else if (tries > 200) fail(`the registry is locked by process ${owner} — ${lock} (delete it if that process is gone)`);
-      else await new Promise((r) => setTimeout(r, 50));
-    }
-  }
+  const holder = await acquireLock(lock, 10);
+  if (holder !== null) fail(`the registry is locked by process ${holder} — ${lock} (delete it if that process is gone)`);
   try {
     const dbs = readRegistry();
     const result = await fn(dbs);

@@ -44,14 +44,22 @@ const str = (value: unknown, what: string): string => {
 };
 const project = (value: unknown) => checkName("project", str(value, "project"));
 
+const MAX_BODY = 65_536;
+
+/** A body over MAX_BODY is refused without reading the rest; the 413 then closes the connection. */
 const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =>
   new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"] ?? 0) > MAX_BODY) return reject(new HttpError(413, "body too large"));
     let text = "";
     req.setEncoding("utf8");
-    req.on("data", (chunk: string) => {
+    const onData = (chunk: string) => {
       text += chunk;
-      if (text.length > 65_536) reject(new HttpError(413, "body too large"));
-    });
+      if (text.length <= MAX_BODY) return;
+      req.off("data", onData);
+      req.pause();
+      reject(new HttpError(413, "body too large"));
+    };
+    req.on("data", onData);
     req.on("end", () => {
       try {
         resolve(text ? (JSON.parse(text) as Record<string, unknown>) : {});
@@ -193,7 +201,14 @@ export const createUi = (deps: UiDeps, port: number) => {
   const server = http.createServer((req, res) => {
     const send = (status: number, body: unknown, type = "application/json") => {
       // Another site can't frame the page and trick a click on Reset or Serve.
-      res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'" });
+      res.writeHead(status, {
+        "content-type": type,
+        "cache-control": "no-store",
+        "x-frame-options": "DENY",
+        "content-security-policy": "frame-ancestors 'none'",
+        // The rest of an oversized body is never read, so the connection can't be reused.
+        ...(status === 413 ? { connection: "close" } : {}),
+      });
       res.end(type === "application/json" ? JSON.stringify(body) : String(body));
     };
     if (!hosts.has(req.headers.host ?? "")) return send(403, { error: "forbidden" });

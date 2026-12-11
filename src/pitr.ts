@@ -6,12 +6,12 @@
  */
 
 import { existsSync } from "node:fs";
-import { open, rename, rm, writeFile } from "node:fs/promises";
+import { open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type Instance, freePort, instanceUsing, pgQuery, startInstance, stopInstance } from "./guest.ts";
 import { type Snapshot, snapshots } from "./snapshots.ts";
-import { RUNS, cloneFile, hasImage, imagePath, readMeta, readWalStat, removeImage, walDisk, writeMeta } from "./store.ts";
+import { RUNS, acquireLock, cloneFile, hasImage, imagePath, readMeta, readWalStat, removeImage, walDisk, writeMeta } from "./store.ts";
 import { fail, localTime, log, onInterrupt, waitFor } from "./util.ts";
 
 /** `wal`: archived segments and their bytes as of the last stop; null before the first stop on a disk. */
@@ -83,12 +83,10 @@ export const restore = async (o: {
 
   // The name is ours alone while this runs: a second restore into it stops here rather than
   // deleting this one's work. Everything is built under <as>.building and renamed at the end.
+  // A lock left by a restore that died is cleared and taken.
   const lock = `${imagePath(project, as)}.lock`;
-  try {
-    await writeFile(lock, String(process.pid), { flag: "wx" });
-  } catch {
-    fail(`a restore into '${as}' is already running (or ${lock} was left behind — delete it if not)`);
-  }
+  const holder = await acquireLock(lock);
+  if (holder !== null) fail(`a restore into '${as}' is already running (process ${holder})`);
   const tmp = `${as}.building`;
   const id = `restore-${project}-${as}`;
   const disk = walDisk(project, source);
