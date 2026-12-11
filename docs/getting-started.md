@@ -8,11 +8,9 @@ npm ci
 npm link            # optional: puts `pgtr` on your PATH; otherwise run ./src/cli.ts
 ```
 
-pgtr is TypeScript that Node runs directly (Node ≥ 22.18 strips the types), so there's no build step.
-
-The guests themselves need **Node ≥ 24** (unkernel uses WebAssembly JSPI). If the Node that runs
-pgtr is older, pgtr looks for a newer one on `PATH`, under nvm, or in Homebrew; set `PGTR_NODE` to
-choose one. Node 24 needs a flag for JSPI and Node 26 has it built in — pgtr asks the binary which.
+pgtr needs **Node ≥ 24**: Node runs its TypeScript directly (it strips the types), so there's no
+build step, and the guests need WebAssembly JSPI. Set `PGTR_NODE` to run the guests on a different
+Node. Node 24 needs a flag for JSPI and Node 26 has it built in — pgtr asks the binary which.
 
 ## Set up once
 

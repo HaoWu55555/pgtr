@@ -36,8 +36,11 @@ main { max-width: 1180px; margin: 0 auto; padding: 20px; }
 h1 { font-size: 20px; margin: 4px 0 4px; letter-spacing: -.01em; }
 .sub { color: var(--muted); margin: 0 0 18px; }
 .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
 .card h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.card h3 .pill { flex-shrink: 0; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.meta .clip { display: inline-block; max-width: 100%; vertical-align: bottom; }
 .meta { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
 .meta code, td code { font: 12.5px var(--mono); color: var(--ink); }
 .pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); }
@@ -229,9 +232,9 @@ views.dbs = async () => {
     .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name))
     .map((d) => `
       <div class="card">
-        <h3>${esc(d.name)} <span class="pill ${esc(d.state)}">${esc(d.state)}</span></h3>
+        <h3><span class="clip" title="${esc(d.name)}">${esc(d.name)}</span> <span class="pill ${esc(d.state)}">${esc(d.state)}</span></h3>
         <div class="meta">
-          <code>:${d.port}</code> · ${esc(d.project)}/<b>${esc(d.image)}</b>
+          <code>:${d.port}</code> · <span class="clip" title="${esc(d.project)}/${esc(d.image)}">${esc(d.project)}/<b>${esc(d.image)}</b></span>
           ${d.connections ? ` · ${d.connections} connection${d.connections > 1 ? "s" : ""}` : ""}
           <br>${d.pitr ? '<span class="tag tt">time travel</span>' : ""}${d.cpus ? `<span class="tag">${d.cpus} CPUs</span>` : ""}${d.mem ? `<span class="tag">${d.mem} MiB</span>` : ""}
         </div>
