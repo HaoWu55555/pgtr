@@ -158,6 +158,49 @@ describe("registry lock", () => {
   });
 });
 
+describe("locks", () => {
+  beforeEach(fresh);
+  const lock = () => join(imgDir, "r.img.lock");
+  test("a lock left by a dead process is taken; a live one is reported", async () => {
+    writeFileSync(lock(), "999999");
+    assert.equal(await store.acquireLock(lock()), null);
+    assert.equal(readFileSync(lock(), "utf8"), String(process.pid));
+    rmSync(lock());
+    writeFileSync(lock(), String(process.pid));
+    assert.equal(await store.acquireLock(lock()), process.pid);
+  });
+  test("an empty lock is held until it's 10 s old", async () => {
+    writeFileSync(lock(), "");
+    assert.equal(await store.acquireLock(lock()), 0);
+    old(lock());
+    assert.equal(await store.acquireLock(lock()), null);
+  });
+  test("a lock is never seen empty, and leaves no files of its own", async () => {
+    assert.equal(await store.acquireLock(lock()), null);
+    assert.equal(readFileSync(lock(), "utf8"), String(process.pid));
+    assert.deepEqual(readdirSync(imgDir).filter((f) => f.startsWith("r.img.lock")), ["r.img.lock"]);
+  });
+});
+
+describe("launch agent plist", () => {
+  test("paths with &, < and > still make a valid plist, and PGTR_HOME reads back", async () => {
+    const { agentPlist, plistHome } = await import("../src/client.ts");
+    const home = "/Users/a&b/<pgtr> 'x\"";
+    const file = join(tmpdir(), `pgtr-plist-${process.pid}.plist`);
+    writeFileSync(file, agentPlist("/opt/node & co/bin/node", { PATH: "/bin", PGTR_HOME: home }));
+    try {
+      const { execFileSync } = await import("node:child_process");
+      execFileSync("plutil", ["-lint", file], { stdio: "pipe" });
+      const json = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }));
+      assert.equal(json.EnvironmentVariables.PGTR_HOME, home);
+      assert.equal(json.ProgramArguments[0], "/opt/node & co/bin/node");
+      assert.equal(plistHome(readFileSync(file, "utf8")), home);
+    } finally {
+      rmSync(file, { force: true });
+    }
+  });
+});
+
 describe("journal trim", () => {
   beforeEach(fresh);
   test("old entries go, but the switch history still needs stays", async () => {

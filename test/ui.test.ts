@@ -188,6 +188,30 @@ describe("routes", () => {
   });
   test("an oversized body is refused, other methods too", async () => {
     assert.equal((await post("/api/pin", { project: "t", image: "base", pad: "x".repeat(70_000) })).status, 413);
+    // A body that keeps coming without a length isn't read to the end: the server answers 413 and
+    // closes the connection, so the sender can't go on writing.
+    const { request } = await import("node:http");
+    const closed = await new Promise<{ status: number | null; error: string | null }>((resolve, reject) => {
+      let status: number | null = null;
+      let error: string | null = null;
+      const req = request(`${base}/api/pin`, { method: "POST", headers: { "x-pgtr-token": token, "content-type": "application/json" } }, (res) => {
+        status = res.statusCode ?? null;
+        res.resume();
+      });
+      req.on("error", (e: NodeJS.ErrnoException) => void (error = e.code ?? e.message));
+      req.on("close", () => resolve({ status, error }));
+      const chunk = "x".repeat(16_384);
+      const pump = () => {
+        while (!req.destroyed && req.write(chunk));
+        if (!req.destroyed) req.once("drain", pump);
+      };
+      pump();
+      setTimeout(() => {
+        req.destroy();
+        reject(new Error(`the server was still reading after 5 s (status ${status})`));
+      }, 5000).unref();
+    });
+    assert.ok(closed.status === 413 || ["EPIPE", "ECONNRESET"].includes(closed.error ?? ""), JSON.stringify(closed));
     assert.equal((await call("/api/overview", { method: "DELETE" })).status, 405);
   });
   test("a restore with a bad time is a 400 before anything runs", async () => {

@@ -97,11 +97,21 @@ const plistPath = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const domain = () => `gui/${process.getuid?.() ?? 501}`;
 const bootout = () => run(["launchctl", "bootout", `${domain()}/${LABEL}`], { quiet: true, allowFailure: true });
 
+/** Text for a plist <string>: paths may hold &, < or >, which would break the XML. */
+export const xmlEscape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+export const xmlUnescape = (text: string) =>
+  text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name]!);
+
+/** The PGTR_HOME a plist's EnvironmentVariables give, if any. */
+export const plistHome = (plist: string): string | null => {
+  const home = /<key>PGTR_HOME<\/key><string>([^<]*)<\/string>/.exec(plist)?.[1];
+  return home === undefined ? null : xmlUnescape(home);
+};
+
 /** The store the login agent serves: its PGTR_HOME, else the default. */
 const agentStore = (): string | null => {
   if (!existsSync(plistPath)) return null;
-  const home = /<key>PGTR_HOME<\/key><string>([^<]*)<\/string>/.exec(readFileSync(plistPath, "utf8"))?.[1];
-  return resolve(home ?? join(homedir(), ".pgtr"));
+  return resolve(plistHome(readFileSync(plistPath, "utf8")) ?? join(homedir(), ".pgtr"));
 };
 
 /** The login agent runs this store's daemon. */
@@ -119,6 +129,28 @@ const stableNode = (): string => {
   return ["/opt/homebrew/bin/node", "/usr/local/bin/node"].find((link) => existsSync(link) && realpathSync(link) === real) ?? process.execPath;
 };
 
+/** The LaunchAgent: every value escaped, so a path with &, < or > still makes a valid plist. */
+export const agentPlist = (node: string, env: Record<string, string>): string => {
+  const str = (text: string) => `<string>${xmlEscape(text)}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>${str(LABEL)}
+  <key>ProgramArguments</key>
+  <array>${[node, CLI_PATH, "daemon", "run"].map(str).join("")}</array>
+  <key>EnvironmentVariables</key>
+  <dict>${Object.entries(env).map(([k, v]) => `<key>${xmlEscape(k)}</key>${str(v)}`).join("")}</dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardOutPath</key>${str(DAEMON_OUT)}
+  <key>StandardErrorPath</key>${str(DAEMON_OUT)}
+</dict>
+</plist>
+`;
+};
+
 /** KeepAlive restarts it if it dies; AbandonProcessGroup keeps guests alive across its restarts. */
 export const daemonOn = async () => {
   requireOwnAgent();
@@ -132,23 +164,7 @@ export const daemonOn = async () => {
     ...(process.env.PGTR_IDLE_MIN ? { PGTR_IDLE_MIN: process.env.PGTR_IDLE_MIN } : {}),
     ...(process.env.PGTR_NODE ? { PGTR_NODE: process.env.PGTR_NODE } : {}),
   };
-  const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array><string>${node}</string><string>${CLI_PATH}</string><string>daemon</string><string>run</string></array>
-  <key>EnvironmentVariables</key>
-  <dict>${Object.entries(env).map(([k, v]) => `<key>${k}</key><string>${v}</string>`).join("")}</dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>AbandonProcessGroup</key><true/>
-  <key>StandardOutPath</key><string>${DAEMON_OUT}</string>
-  <key>StandardErrorPath</key><string>${DAEMON_OUT}</string>
-</dict>
-</plist>
-`;
+  const plist = agentPlist(node, env);
   await mkdir(dirname(plistPath), { recursive: true });
   await mkdir(STORE, { recursive: true });
   await bootout();

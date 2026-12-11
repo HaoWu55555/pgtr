@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Sturdier locks and edges.** The registry lock survives a release mid-check and two processes
+  clearing one stale lock; a restore that died no longer leaves a lock to delete by hand. The login
+  agent's plist is escaped, so paths with `&`, `<` or `>` work; the browser view stops reading
+  oversized requests; a long `PGTR_HOME` puts the control socket in your own temp folder, not `/tmp`.
 - **No Postgres tools needed on the Mac.** A small job channel in the guest script runs `pg_dump` and
   `pg_restore` beside the guest's Postgres. `diff` dumps schemas there (always the server's version);
   imports (`image create`/`new` with `--dump`/`--url`) use the Mac's `pg_restore` 18+ when present —
