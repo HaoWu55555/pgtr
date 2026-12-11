@@ -11,7 +11,7 @@ npm ci
 ./src/cli.ts setup        # the OS layer, needed for the guest tests and for trying changes
 ```
 
-pgtr is TypeScript run directly by Node (≥ 22.18), with no build step. Two rules follow from that:
+pgtr is TypeScript run directly by Node (≥ 24), with no build step. Two rules follow from that:
 relative imports end in `.ts`, and type-only imports say `type`. Node only — no Bun or Deno APIs.
 
 ## Tests

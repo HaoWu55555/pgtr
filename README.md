@@ -50,8 +50,7 @@ Start from real data with `pgtr new app-dev --port 5432 --dump prod.dump` (a `pg
 ## Requirements
 
 - **macOS**, tested on Apple Silicon — branches are APFS clones and the login agent is launchd's.
-- **Node ≥ 22.18** to run pgtr, and **Node ≥ 24** somewhere for the guests (pgtr finds it on `PATH`,
-  under nvm or Homebrew, or in `PGTR_NODE`).
+- **Node ≥ 24**, for pgtr and its guests (unkernel uses WebAssembly JSPI).
 - **No Postgres on your Mac.** Without one, pgtr runs `pg_dump` and `pg_restore` inside its guests,
   so imports and `diff` need nothing installed. **Recommended for real data:** libpq 18 or newer
   (`brew install libpq`) — pgtr then restores dumps with it natively, which on a few-hundred-MB dump

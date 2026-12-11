@@ -32,7 +32,7 @@
     "pgtr": "./src/cli.ts"
   },
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "scripts": {
     "test": "node --test 'test/*.test.ts'",
