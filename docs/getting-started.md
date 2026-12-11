@@ -3,7 +3,7 @@
 ## Install
 
 ```bash
-git clone <this repository> pgtr && cd pgtr
+git clone https://github.com/HaoWu55555/pgtr.git && cd pgtr
 npm ci
 npm link            # optional: puts `pgtr` on your PATH; otherwise run ./src/cli.ts
 ```

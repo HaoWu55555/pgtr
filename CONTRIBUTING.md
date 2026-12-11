@@ -6,7 +6,7 @@ Thanks for helping. Bug reports with the output of `pgtr doctor` and the relevan
 ## Setup
 
 ```bash
-git clone <this repository> pgtr && cd pgtr
+git clone https://github.com/HaoWu55555/pgtr.git && cd pgtr
 npm ci
 ./src/cli.ts setup        # the OS layer, needed for the guest tests and for trying changes
 ```
