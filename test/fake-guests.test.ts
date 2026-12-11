@@ -66,7 +66,10 @@ before(async () => {
   write(join(home, "pkg", "node_modules", "unkernel", "package.json"), `{ "version": "${UNKERNEL_VERSION}" }`);
   write(join(home, "host.mjs"), FAKE_HOST);
   const node = join(home, "node");
-  write(node, `#!/bin/sh\n[ "$1" = -e ] && { printf true; exit; }\nexec "${process.execPath}" "${join(home, "host.mjs")}" "$@"\n`);
+  write(
+    node,
+    `#!/bin/sh\n[ "$1" = --version ] && { echo ${process.version}; exit; }\n[ "$1" = -e ] && { printf true; exit; }\nexec "${process.execPath}" "${join(home, "host.mjs")}" "$@"\n`,
+  );
   chmodSync(node, 0o755);
 
   const dbs: Record<string, unknown> = {};

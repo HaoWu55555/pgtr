@@ -11,7 +11,6 @@ import { createHash } from "node:crypto";
 import { existsSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,22 +60,17 @@ export const ensureBackend = (backend: Backend) => (backend === "vm" ? ensureVm(
 
 const major = (version: string) => Number(/^v?(\d+)/.exec(version)?.[1] ?? 0);
 
-/** unkernel needs Node >= 24 with WebAssembly JSPI: this Node when it qualifies, else one found. */
+/**
+ * unkernel needs Node >= 24 with WebAssembly JSPI. pgtr itself requires Node 24, so the Node running
+ * it qualifies; PGTR_NODE (or UNKERNEL_NODE) picks another one for the guests.
+ */
 const findNodeBinary = async (): Promise<string> => {
-  const set = process.env.PGTR_NODE ?? process.env.UNKERNEL_NODE;
-  if (set) return set;
-  if (major(process.version) >= 24) return process.execPath;
-  if (major(await capture(["node", "--version"])) >= 24) return "node";
-  const nvm = join(homedir(), ".nvm", "versions", "node");
-  const newest = (versions: string[]) =>
-    versions.sort((a, b) => {
-      const [x, y] = [a, b].map((v) => v.slice(1).split(".").map(Number));
-      return y![0]! - x![0]! || y![1]! - x![1]! || y![2]! - x![2]!;
-    })[0];
-  const found = existsSync(nvm) ? newest(readdirSync(nvm).filter((v) => major(v) >= 24)) : undefined;
-  if (found) return join(nvm, found, "bin", "node");
-  if (existsSync("/opt/homebrew/bin/node") && major(await capture(["/opt/homebrew/bin/node", "--version"])) >= 24) return "/opt/homebrew/bin/node";
-  return fail("pgtr needs Node >= 24 for unkernel — install one or set PGTR_NODE");
+  const name = process.env.PGTR_NODE === undefined ? "UNKERNEL_NODE" : "PGTR_NODE";
+  const set = process.env[name];
+  if (!set) return process.execPath;
+  const version = await capture([set, "--version"]);
+  if (major(version) < 24) fail(`${name} is ${set}, ${version ? `Node ${version}` : "which doesn't run"} — the guests need Node >= 24`);
+  return set;
 };
 
 /** Node 24 needs --experimental-wasm-jspi; newer V8 has JSPI built in and rejects the flag. */
