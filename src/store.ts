@@ -13,7 +13,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -205,6 +205,55 @@ export const writeRegistry = async (dbs: Record<string, Db>) => {
   await rename(tmp, REGISTRY);
 };
 
+const errno = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
+
+/**
+ * Who holds a lock file, read through one descriptor so the pid and the inode are the same file's;
+ * null when there is no lock (its owner released it meanwhile). An empty file is a lock whose owner
+ * hasn't written its pid yet: pid 0, taken as alive.
+ */
+export const readLock = (lock: string): { pid: number; ino: number } | null => {
+  let fd: number;
+  try {
+    fd = openSync(lock, "r");
+  } catch (error) {
+    if (errno(error) === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    return { pid: Number(readFileSync(fd, "utf8").trim() || 0), ino: fstatSync(fd).ino };
+  } finally {
+    closeSync(fd);
+  }
+};
+
+/**
+ * Deletes a lock whose owner is gone, and only that one. Deleting by path is unsafe when two
+ * processes see the same dead owner: the second would delete the lock the first just took. So
+ * clearing takes `<lock>.clearing` first, and under it deletes the lock only if it is still the same
+ * file (inode) with the same dead owner; nobody else can replace a lock that exists. Returns whether
+ * it got to look; if another process is clearing, the caller waits and tries again.
+ */
+export const clearStaleLock = async (lock: string, stale: { pid: number; ino: number }): Promise<boolean> => {
+  const guard = `${lock}.clearing`;
+  try {
+    await writeFile(guard, String(process.pid), { flag: "wx" });
+  } catch (error) {
+    if (errno(error) !== "EEXIST") throw error;
+    // A clearer that died mid-way leaves its guard; the next one drops it.
+    const clearer = readLock(guard);
+    if (clearer?.pid && !isAlive(clearer.pid)) await rm(guard, { force: true });
+    return false;
+  }
+  try {
+    const now = readLock(lock);
+    if (now && now.ino === stale.ino && now.pid === stale.pid) await rm(lock, { force: true });
+    return true;
+  } finally {
+    await rm(guard, { force: true });
+  }
+};
+
 /**
  * Read, change and write the registry under a lock, so the CLI and the browser view changing it at
  * once can't lose an edit. A lock whose owner is gone is taken over; `fn` may throw to change nothing.
@@ -216,12 +265,16 @@ export const updateRegistry = async <T>(fn: (dbs: Record<string, Db>) => T | Pro
     try {
       await writeFile(lock, String(process.pid), { flag: "wx" });
       break;
-    } catch {
-      const owner = Number(readFileSync(lock, "utf8").trim() || 0);
-      if (owner && !isAlive(owner)) await rm(lock, { force: true });
-      else if (tries > 200) fail(`the registry is locked by process ${owner} — ${lock} (delete it if that process is gone)`);
-      else await new Promise((r) => setTimeout(r, 50));
+    } catch (error) {
+      if (errno(error) !== "EEXIST") throw error;
     }
+    // Held: by a live process, wait; by a dead one, clear it; gone already, try again at once.
+    const held = readLock(lock);
+    if (!held) continue;
+    if (held.pid && !isAlive(held.pid)) {
+      if (!(await clearStaleLock(lock, held))) await new Promise((r) => setTimeout(r, 10));
+    } else if (tries > 200) fail(`the registry is locked by process ${held.pid} — ${lock} (delete it if that process is gone)`);
+    else await new Promise((r) => setTimeout(r, 50));
   }
   try {
     const dbs = readRegistry();

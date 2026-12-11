@@ -1,7 +1,7 @@
 /** Leftovers, the disk guard, doctor's checks, the registry lock and journal trimming — no guests. */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "node:test";
@@ -18,7 +18,7 @@ const imgDir = join(home, "projects", "p", "images");
 const old = (path: string) => utimesSync(path, new Date(Date.now() - 7 * 3_600_000), new Date(Date.now() - 7 * 3_600_000));
 const fresh = async () => {
   const { rmSync } = await import("node:fs");
-  for (const d of ["projects", "run", "journal", "dbs.json", "dbs.json.lock"]) rmSync(join(home, d), { recursive: true, force: true });
+  for (const d of ["projects", "run", "journal", "dbs.json", "dbs.json.lock", "dbs.json.lock.clearing"]) rmSync(join(home, d), { recursive: true, force: true });
   mkdirSync(imgDir, { recursive: true });
   mkdirSync(join(home, "run"), { recursive: true });
 };
@@ -104,6 +104,57 @@ describe("registry lock", () => {
   test("a throwing update changes nothing and releases the lock", async () => {
     await assert.rejects(store.updateRegistry(() => store.requireDb("nope")));
     assert.ok(!existsSync(join(home, "dbs.json.lock")));
+  });
+  test("a lock released while waiting is taken at once", async () => {
+    const lock = join(home, "dbs.json.lock");
+    writeFileSync(lock, String(process.pid)); // a live owner
+    setTimeout(() => rmSync(lock), 120);
+    await store.updateRegistry((dbs) => void (dbs.y = { name: "y", project: "p", port: 1, internal: 2, image: "y", pitr: false }));
+    assert.ok(store.readRegistry().y);
+  });
+  test("readLock: no lock is null, an empty one is pid 0", () => {
+    const lock = join(home, "dbs.json.lock");
+    assert.equal(store.readLock(lock), null);
+    writeFileSync(lock, "");
+    assert.equal(store.readLock(lock)?.pid, 0);
+  });
+  test("several processes clearing one stale lock all get their turn", async () => {
+    writeFileSync(join(home, "dbs.json.lock"), "999999");
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        store.updateRegistry((dbs) => void (dbs[`s${i}`] = { name: `s${i}`, project: "p", port: 1, internal: 2, image: "x", pitr: false })),
+      ),
+    );
+    assert.equal(Object.keys(store.readRegistry()).length, 10);
+    assert.deepEqual(readdirSync(home).filter((f) => f.startsWith("dbs.json.lock")), []);
+  });
+  test("clearing a stale lock leaves a live one taken meanwhile", async () => {
+    const lock = join(home, "dbs.json.lock");
+    writeFileSync(lock, "999999");
+    const stale = store.readLock(lock)!;
+    rmSync(lock);
+    writeFileSync(lock, String(process.pid)); // someone else cleared it and took the lock
+    assert.equal(await store.clearStaleLock(lock, stale), true);
+    assert.equal(readFileSync(lock, "utf8"), String(process.pid));
+    assert.ok(!existsSync(`${lock}.clearing`));
+  });
+  test("a clearer that died mid-way doesn't block the next", async () => {
+    const lock = join(home, "dbs.json.lock");
+    writeFileSync(lock, "999999");
+    writeFileSync(`${lock}.clearing`, "999998");
+    await store.updateRegistry((dbs) => void (dbs.z = { name: "z", project: "p", port: 1, internal: 2, image: "z", pitr: false }));
+    assert.ok(store.readRegistry().z);
+    assert.deepEqual(readdirSync(home).filter((f) => f.startsWith("dbs.json.lock")), []);
+  });
+  test("an error other than a held lock fails at once", async () => {
+    chmodSync(home, 0o555);
+    try {
+      const started = Date.now();
+      await assert.rejects(store.updateRegistry(() => {}), /EACCES/);
+      assert.ok(Date.now() - started < 1000);
+    } finally {
+      chmodSync(home, 0o755);
+    }
   });
 });
 
