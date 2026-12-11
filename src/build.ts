@@ -10,7 +10,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { type ExecResult, NODE_ENV, PG_BIN, bootArgs, ensureUnkernel, forGuest, freePort, guestExec, pgQuery, startInstance, stopInstance } from "./guest.ts";
-import { OS_LAYER, RUNS, cloneFile, copyImage, hasImage, imagePath, imagesDir, readMeta, removeImage, writeMeta } from "./store.ts";
+import { OS_LAYER, RUNS, clearHistory, cloneFile, copyImage, hasImage, imagePath, imagesDir, readMeta, removeImage, writeMeta } from "./store.ts";
 import { requireSpace } from "./health.ts";
 import { snapshots } from "./snapshots.ts";
 import { capture, fail, log, onInterrupt, run, shellQuote as sq } from "./util.ts";
@@ -302,7 +302,21 @@ export const createImage = async (o: CreateOptions) => {
       via: "create",
       source: o.dump ? basename(o.dump) : o.url ? "a pg_dump of a URL" : (o.from ?? null),
     });
+    await recordBaseline(o.project, tmp, id);
   };
   await atomically(o, build);
   log(`\n✓ image '${o.name}' in project '${o.project}'`);
+};
+
+/**
+ * One clean run with archiving on, so the image's copies start time travel without a baseline boot of
+ * their own (see ImageMeta.baselineRedo). The run's own archive is dropped unless the image had history.
+ */
+export const recordBaseline = async (project: string, image: string, id = `baseline-${project}-${image}`) => {
+  log("\nRecording a time-travel baseline (one clean run with archiving on)…");
+  const hadHistory = snapshots(project, image).length > 0;
+  await startInstance({ id, project, image, port: await freePort(), quiet: true, pitr: true, baseline: true });
+  await stopInstance(id, { snapshot: false, quiet: true, cleanup: true });
+  if (!hadHistory) await clearHistory(project, image);
+  if (!readMeta(project, image).baselineRedo) fail(`'${image}' stopped without a clean shutdown — no baseline recorded`);
 };

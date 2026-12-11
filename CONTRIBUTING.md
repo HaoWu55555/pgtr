@@ -6,7 +6,7 @@ Thanks for helping. Bug reports with the output of `pgtr doctor` and the relevan
 ## Setup
 
 ```bash
-git clone <this repository> pgtr && cd pgtr
+git clone https://github.com/HaoWu55555/pgtr.git && cd pgtr
 npm ci
 ./src/cli.ts setup        # the OS layer, needed for the guest tests and for trying changes
 ```
@@ -47,6 +47,28 @@ Use ports nothing else uses, and stop the scratch daemon by its own socket when 
 `node -e 'import("./src/client.ts").then(m => m.daemon("/shutdown?guests=stop"))'`) — never by
 process name, since your real daemon runs the same code.
 
+## Benchmarks
+
+`bench/pg.ts` times Postgres inside a guest, so a new unkernel can be weighed against the
+pinned one on the same Mac before bumping `PINNED_UNKERNEL`:
+
+```bash
+npm run bench                                                          # the pinned version
+npm run bench -- --unkernel 0.3.0-261130-3ef745b,0.3.0-261207-8a09fc1  # side by side
+npm run bench -- --compare bench/results/<a>.json bench/results/<b>.json
+```
+
+Each version gets its own throwaway store (the OS layer cloned from `~/.pgtr`, or `PGTR_TEST_OS`;
+the package cached in `bench/.cache/`) and never touches your real store or daemon. A run times the
+boot, a deterministic data load (scale 1: 20k customers, 200k orders, ~600k order lines, jsonb
+events, pgvector items) and index builds, then each workload with one warm-up and `--runs` timed
+runs (median shown): multi-join aggregates, window functions, a recursive CTE, correlated and
+anti-join subqueries, a large sort, a hash aggregate, a GIN jsonb search, a regex scan, an exact
+vector k-NN, pure CPU math, 2000 sequential point lookups and 4-client write transactions (tps).
+Query results are hashed: a version that returns different rows is flagged. `--scale`, `--cpus`,
+`--mem` and `--only <workload,…>` adjust it; results are saved to `bench/results/` (not committed).
+Close heavy apps first: the numbers are only comparable from the same machine in a similar state.
+
 ## Layout
 
 | | |
@@ -63,6 +85,7 @@ process name, since your real daemon runs the same code.
 | `src/ops.ts` | the actions the CLI and the browser view share |
 | `src/health.ts` | leftovers, the disk floor, the checks behind `doctor` |
 | `src/ui/server.ts`, `src/ui/page.html` | the browser view (one plain HTML page) |
+| `bench/pg.ts` | Postgres benchmarks in a guest, to compare unkernel versions |
 
 ## Conventions
 

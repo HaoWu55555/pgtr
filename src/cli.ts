@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { createImage, setup, withGuest } from "./build.ts";
+import { createImage, recordBaseline, setup, withGuest } from "./build.ts";
 import { agentInstalled, daemon, daemonOff, daemonOn, daemonUp, endpoints, ensureDaemon, quiesce, reloadDaemon } from "./client.ts";
 import { runDaemon } from "./daemon.ts";
 import { checks, freeBytes, leftovers, sweep } from "./health.ts";
@@ -45,7 +45,8 @@ Start here
 Images (per project: --project, PGTR_PROJECT, or pgtr.json)
   pgtr image create <name> [--user U --db D]             an empty cluster (default user/db postgres)
                     [--from <img>] [--dump <file> | --url <postgres://…>] [--run "<cmd>"] [--force]
-  pgtr images [--json]                                   the lineage tree
+  pgtr image baseline <img>                              let copies start time travel without an extra boot
+  pgtr images [--json]                                 the lineage tree
   pgtr branch <new> --from <img|db>                      copy (pauses a database using it)
   pgtr reset <img|db> [--from <img>] [--yes]             fresh copy of its parent
   pgtr rm <img> [--yes] · pin <img> · unpin <img>
@@ -155,7 +156,13 @@ const main = async () => {
       return setup({ rebuild: !!values.rebuild, packages: values.packages?.split(/\s+/).filter(Boolean) ?? [] });
 
     case "image": {
-      if (sub !== "create") fail("usage: pgtr image create <name> …");
+      if (sub === "baseline") {
+        const image = arg("image", third);
+        requireImage(project, image);
+        await q([image], () => recordBaseline(project, image));
+        return log(`✓ '${image}': its copies start time travel without a baseline boot`);
+      }
+      if (sub !== "create") fail("usage: pgtr image create <name> … · pgtr image baseline <img>");
       const name = checkNewName("image", arg("name", third));
       if (values.from) requireImage(project, values.from);
       const from = values.from ? readMeta(project, values.from) : null;

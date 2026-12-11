@@ -14,10 +14,12 @@ import { join } from "node:path";
 import postgres from "postgres";
 
 import { takeSnapshot, snapshots } from "./snapshots.ts";
-import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, walDir, writeMeta, writeWalStat } from "./store.ts";
+import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, writeMeta, writeWalStat } from "./store.ts";
 import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts";
 
-export const UNKERNEL_VERSION = "0.3.0-261130-3ef745b";
+export const PINNED_UNKERNEL = "0.3.0-261207-8a09fc1";
+/** PGTR_UNKERNEL_VERSION is for trying other versions in a scratch store (bench/pg.ts does). */
+export const UNKERNEL_VERSION = process.env.PGTR_UNKERNEL_VERSION || PINNED_UNKERNEL;
 export const CLI = join(PKG, "node_modules", "unkernel", "dist", "cli.mjs");
 export const PG_BIN = "/usr/lib/postgresql/18/bin";
 export const NODE_ENV = { NODE_USE_ENV_PROXY: "1" };
@@ -71,7 +73,6 @@ export type BootOptions = {
   /** The read-only root; only `setup` boots unkernel's stock Debian to build OS_LAYER. */
   distro?: string;
   disks?: string[];
-  mounts?: string[];
 };
 
 /** The guest waits for the 9p mount, then runs /ctl/guest.sh and powers off. */
@@ -85,7 +86,6 @@ export const bootArgs = async (o: BootOptions): Promise<string[]> => [
   o.data,
   "--mount",
   `${o.ctl}:/ctl`,
-  ...(o.mounts ?? []).flatMap((m) => ["--mount", m]),
   ...(o.forward ? ["--forward", `${o.forward}:5432`] : []),
   ...(o.cpus ? ["--cpus", String(o.cpus)] : []),
   ...(o.mem ? ["--mem", String(o.mem)] : []),
@@ -181,8 +181,8 @@ export const instanceUsing = async (project: string, image: string) =>
  */
 const ARCHIVE_COMMAND =
   "test -f /walarchive/%f.gz || (gzip -1 -c %p > /walarchive/%f.gz.tmp && mv /walarchive/%f.gz.tmp /walarchive/%f.gz && sync -f /walarchive)";
-/** Archives from before compression hold plain segments; a missing file must fail without leaving one behind. */
-const RESTORE_COMMAND = "if [ -f /walsrc/%f.gz ]; then gunzip -c /walsrc/%f.gz > %p; else cp /walsrc/%f %p; fi";
+/** A missing segment must fail without leaving a file behind. */
+const RESTORE_COMMAND = "test -f /walsrc/%f.gz && gunzip -c /walsrc/%f.gz > %p";
 // No archive_timeout: a stop and a restore switch segments themselves, and a crashed guest's unarchived
 // WAL is still in its pg_wal. A timed switch only archives a mostly empty 16 MB segment every minute.
 const PITR_OPTIONS = `-c wal_level=replica -c archive_mode=on -c "archive_command=${ARCHIVE_COMMAND}"`;
@@ -190,13 +190,12 @@ const PITR_OPTIONS = `-c wal_level=replica -c archive_mode=on -c "archive_comman
 /**
  * /ctl/wal-mount names where the one --disk (/dev/wdb: the OS layer is wda) goes: /walarchive for a
  * PITR database's own archive, /walsrc for the archive a restore replays. A blank disk is formatted.
- * /walold is a legacy host-folder archive, copied onto the disk once. At a PITR stop, the guest
- * records the snapshot's first WAL segment and what the archive holds.
+ * At a PITR stop, the guest records the snapshot's first WAL segment and what the archive holds.
  */
 const GUEST_SH = `
 export PATH="$PATH:/sbin:/usr/sbin:${PG_BIN}"
 sudo mkdir -p /run/postgresql && sudo chown postgres:postgres /run/postgresql
-rm -f /ctl/stop /ctl/redo /ctl/walstat
+rm -f /ctl/stop /ctl/redo /ctl/walstat /ctl/clean-stop
 if [ -f /ctl/wal-mount ]; then
   W=$(cat /ctl/wal-mount)
   # Format only a blank disk: blkid -p exits 2 when it finds no signature; any other failure stops here.
@@ -204,11 +203,6 @@ if [ -f /ctl/wal-mount ]; then
   if [ $found -eq 2 ]; then sudo mkfs.ext4 -q -L pgtrwal -T largefile -J size=32 /dev/wdb || exit 1
   elif [ $found -ne 0 ]; then echo "can't read the WAL disk (blkid $found)" > /ctl/pg.log; exit 1; fi
   sudo mkdir -p $W && sudo mount /dev/wdb $W && sudo chown postgres:postgres $W || exit 1
-fi
-if [ -d /walold ]; then
-  sudo cp -n /walold/* /walarchive/ 2>/dev/null
-  for f in /walarchive/*; do case "$f" in *.gz|*.tmp) ;; *) sudo gzip -1 -f "$f" ;; esac; done
-  sudo chown -R postgres:postgres /walarchive && sync && touch /ctl/wal-migrated
 fi
 [ -f /ctl/prune-redo ] && sudo -u postgres env PATH="$PATH" pg_archivecleanup -x .gz /walarchive "$(cat /ctl/prune-redo)"
 [ -f /ctl/recovery ] && sudo -u postgres touch /data/pg/recovery.signal
@@ -230,7 +224,7 @@ done
 rm -f /ctl/exec-ready
 # The current WAL segment goes to the archive before the snapshot this stop is followed by.
 [ -f /ctl/pitr ] && psql -h 127.0.0.1 -U "$(cat /ctl/pg-user)" -d postgres -qAtc "select pg_switch_wal()" >/dev/null 2>&1
-sudo -u postgres ${PG_BIN}/pg_ctl -D /data/pg -m fast -w -t 120 stop
+sudo -u postgres ${PG_BIN}/pg_ctl -D /data/pg -m fast -w -t 120 stop && touch /ctl/clean-stop
 if [ -f /ctl/pitr ]; then
   sudo -u postgres ${PG_BIN}/pg_controldata /data/pg | sed -n "s/^Latest checkpoint's REDO WAL file: *//p" > /ctl/redo
   sudo find /walarchive -name '*.gz' -printf '%T@ %s\\n' | awk '{ n++; b += $2; if ($1 > m) m = $1 } END { printf "%d %d %d\\n", n, m, b }' > /ctl/walstat
@@ -302,7 +296,7 @@ export type StartSpec = {
   pitr?: boolean;
   /**
    * Archive recovery to a time (null: to the end of the archive), from a WAL disk (a clone; the
-   * caller owns it) or a legacy archive folder.
+   * caller owns it).
    */
   recovery?: { walFrom: string; target: string | null; name?: string };
   quiet?: boolean;
@@ -315,10 +309,15 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
   const running = await readInstance(spec.id);
   if (running) return running;
   // Recovery needs a base whose last run had WAL for it (a fast-load build runs with wal_level=minimal),
-  // so a PITR database's first snapshot comes from one clean run with archiving on.
+  // so a PITR database's first snapshot comes from one clean run with archiving on — unless the image
+  // is still as such a run left it (inherited from what it was copied from), when it is the baseline.
   if (spec.pitr && !spec.baseline && !snapshots(spec.project, spec.image).length) {
-    await startInstance({ ...spec, baseline: true, quiet: true });
-    await stopInstance(spec.id, { quiet: true, reason: "first start" });
+    const redo = readMeta(spec.project, spec.image).baselineRedo;
+    if (redo) await takeSnapshot(spec.project, spec.image, "inherited baseline", redo);
+    else {
+      await startInstance({ ...spec, baseline: true, quiet: true });
+      await stopInstance(spec.id, { quiet: true, reason: "first start" });
+    }
   }
   const user = await instanceUsing(spec.project, spec.image);
   if (user) throw new Error(`image '${spec.image}' is running as ${user.id} on :${user.port}`);
@@ -328,28 +327,24 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
   await ensureUnkernel();
 
   const meta = readMeta(spec.project, spec.image);
+  if (meta.baselineRedo) await writeMeta(spec.project, spec.image, { ...meta, baselineRedo: null });
   const ctl = instanceDir(spec.id);
   await rm(ctl, { recursive: true, force: true });
   await mkdir(ctl, { recursive: true });
-  const mounts: string[] = [];
   const disks: string[] = [];
   let options = spec.pgOptions ?? "";
   if (spec.pitr && spec.recovery) throw new Error("a restore runs without time travel of its own");
   if (spec.pitr) {
     disks.push(await ensureWalDisk(spec.project, spec.image));
     await writeFile(join(ctl, "wal-mount"), "/walarchive");
-    const legacy = walDir(spec.project, spec.image);
-    if (existsSync(legacy)) mounts.push(`${legacy}:/walold:ro`);
     const redo = snapshots(spec.project, spec.image)[0]?.redo;
     if (redo) await writeFile(join(ctl, "prune-redo"), redo);
     options = `${options} ${PITR_OPTIONS}`;
     await writeFile(join(ctl, "pitr"), "");
   }
   if (spec.recovery) {
-    if (spec.recovery.walFrom.endsWith(".ext4")) {
-      disks.push(spec.recovery.walFrom);
-      await writeFile(join(ctl, "wal-mount"), "/walsrc");
-    } else mounts.push(`${spec.recovery.walFrom}:/walsrc:ro`);
+    disks.push(spec.recovery.walFrom);
+    await writeFile(join(ctl, "wal-mount"), "/walsrc");
     const target = spec.recovery.name
       ? ` -c "recovery_target_name=${spec.recovery.name}"`
       : spec.recovery.target
@@ -363,7 +358,7 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
   await writeFile(join(ctl, "pg-user"), meta.user);
 
   const out = openSync(join(ctl, "console.log"), "a");
-  const [node, ...args] = await bootArgs({ data: requireImage(spec.project, spec.image), ctl, forward: spec.port, cpus: spec.cpus, mem: spec.mem, mounts, disks });
+  const [node, ...args] = await bootArgs({ data: requireImage(spec.project, spec.image), ctl, forward: spec.port, cpus: spec.cpus, mem: spec.mem, disks });
   const child = spawn(node as string, args, { detached: true, stdio: ["ignore", out, out], env: { ...process.env, ...NODE_ENV } });
   child.unref();
   if (!child.pid) throw new Error(`could not start ${spec.id}`);
@@ -392,8 +387,6 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
     throw new Error(`${spec.id} did not come up on :${spec.port}\n${pgLog || (await tail("console.log"))}\n(${join(ctl, "console.log")})`);
   }
   if (!spec.recovery) await recordCollationDrift(spec.project, spec.image, spec.port, meta.user);
-  // The legacy archive is on the disk now (copied before Postgres started).
-  if (existsSync(join(ctl, "wal-migrated"))) await rm(walDir(spec.project, spec.image), { recursive: true, force: true });
   if (!spec.quiet) log(`  ${spec.id}  :${spec.port}  image ${spec.image}  pid ${instance.pid}`);
   return instance;
 };
@@ -407,7 +400,8 @@ export const stopInstance = async (id: string, { snapshot = true, quiet = false,
   const instance = await readInstance(id);
   if (!instance) return null;
   await writeFile(join(instanceDir(id), "stop"), "");
-  if (!(await waitFor(() => !isAlive(instance.pid), 150))) {
+  const clean = await waitFor(() => !isAlive(instance.pid), 150);
+  if (!clean) {
     log(`  ${id} did not shut down in 150s — killing it (Postgres recovers on the next start)`);
     process.kill(instance.pid, "SIGKILL");
     await waitFor(() => !isAlive(instance.pid), 5);
@@ -417,7 +411,9 @@ export const stopInstance = async (id: string, { snapshot = true, quiet = false,
     const read = (file: string) => readFile(join(instanceDir(id), file), "utf8").then((t) => t.trim(), () => "");
     const [segments = 0, newest = 0, bytes = 0] = (await read("walstat")).split(/\s+/).map(Number);
     if (segments) await writeWalStat(instance.project, instance.image, { segments, newest: new Date(newest * 1000).toISOString(), bytes });
-    if (snapshot) await takeSnapshot(instance.project, instance.image, reason, (await read("redo")) || undefined);
+    const redo = (await read("redo")) || undefined;
+    if (clean && redo && existsSync(join(instanceDir(id), "clean-stop"))) await writeMeta(instance.project, instance.image, { ...readMeta(instance.project, instance.image), baselineRedo: redo });
+    if (snapshot) await takeSnapshot(instance.project, instance.image, reason, redo);
   }
   if (cleanup) await rm(instanceDir(id), { recursive: true, force: true });
   if (!quiet) log(`  ${id}  stopped`);

@@ -114,6 +114,24 @@ describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs 
     assert.match(await pgtr("history", "it-dev"), /work[\s\S]*at-t1[\s\S]*after A/);
   });
 
+  test("a branch of a baselined image starts time travel without a baseline boot, and restores from it", { timeout: 300_000 }, async () => {
+    const { pgQuery } = await import("../src/guest.ts");
+    const { snapshots } = await import("../src/snapshots.ts");
+    await pgtr("image", "baseline", "base");
+    await pgtr("branch", "inh", "--from", "base");
+    const p = await freePort();
+    const sql = (s: string) => pgQuery(p, "dev", "devdb", s, 60);
+    await pgtr("db", "add", "inh-dev", "--port", String(p), "--image", "inh", "--pitr");
+    await sql("create table events (id serial primary key, note text)");
+    assert.deepEqual(snapshots("it", "inh").map((s) => s.reason), ["inherited baseline"]);
+
+    await sql("insert into events(note) select 'A-' || g from generate_series(1, 3) g");
+    await pgtr("mark", "inh-dev", "inh after A");
+    await sql("insert into events(note) select 'B-' || g from generate_series(1, 4) g");
+    await pgtr("restore", "inh-dev", "--to-mark", "inh after A", "--as", "inh-at-mark", "--checkout");
+    assert.equal(await batches(p), "A=3");
+  });
+
   test("a connection that arrives while a branch pauses the database waits, then gets through", { timeout: 120_000 }, async () => {
     const branching = pgtr("branch", "snap", "--from", "it-dev");
     await sleep(300);
@@ -192,6 +210,8 @@ describe("real guests", { skip: !ENABLED ? "set PGTR_GUEST_TESTS=1 (slow; needs 
     renameSync(join(home, "run", "it-dev", "export.dump"), file);
     await pgtr("image", "create", "from-dump", "--user", "dev", "--db", "devdb", "--dump", file);
     await pgtr("image", "create", "from-url", "--user", "dev", "--db", "devdb", "--url", `postgresql://dev@127.0.0.1:${port}/devdb`);
+    const { readMeta } = await import("../src/store.ts");
+    for (const image of ["from-dump", "from-url"]) assert.ok(readMeta("it", image).baselineRedo, `${image} records a baseline`);
     for (const image of ["from-dump", "from-url"]) {
       const got = await withGuest("it", image, `check-${image}`, async (_url, p) =>
         (await pgQuery<{ k: string; n: number }>(p, "dev", "devdb", "select split_part(note, '-', 1) k, count(*)::int n from events group by 1 order by 1", 60))

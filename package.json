@@ -4,6 +4,14 @@
   "description": "Postgres for local development with git-like branches and time travel, each database a file in an unkernel guest (Linux in WebAssembly).",
   "license": "MIT",
   "author": "Hao Wu",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HaoWu55555/pgtr.git"
+  },
+  "homepage": "https://github.com/HaoWu55555/pgtr#readme",
+  "bugs": {
+    "url": "https://github.com/HaoWu55555/pgtr/issues"
+  },
   "private": true,
   "type": "module",
   "keywords": [
@@ -29,7 +37,8 @@
   "scripts": {
     "test": "node --test 'test/*.test.ts'",
     "test:guests": "PGTR_GUEST_TESTS=1 node --test test/guests.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "node bench/pg.ts"
   },
   "dependencies": {
     "postgres": "^3.4.7"

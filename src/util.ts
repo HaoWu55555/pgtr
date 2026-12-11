@@ -64,12 +64,15 @@ export const isAlive = (pid: number): boolean => {
   }
 };
 
+// A wall-clock deadline: a check that is itself slow (a connect timing out on a loaded machine) must
+// not stretch the wait, as counting polls did — 90 s of polls once took 20 minutes.
 export const waitFor = async (check: () => boolean | Promise<boolean>, seconds: number): Promise<boolean> => {
-  for (let i = 0; i < seconds * 5; i++) {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
     if (await check()) return true;
+    if (Date.now() >= deadline) return false;
     await sleep(200);
   }
-  return false;
 };
 
 export const ago = (iso: string | null | undefined, now = Date.now()): string => {

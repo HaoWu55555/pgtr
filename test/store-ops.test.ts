@@ -90,9 +90,8 @@ describe("store", () => {
     await snaps.takeSnapshot(P, "gone", "stop");
     await store.ensureWalDisk(P, "gone");
     await store.writeWalStat(P, "gone", { segments: 1, newest: null, bytes: 1 });
-    mkdirSync(store.walDir(P, "gone"), { recursive: true });
     await store.removeImage(P, "gone");
-    for (const path of [store.imagePath(P, "gone"), join(imgDir, "gone.json"), store.snapshotsDir(P, "gone"), store.walDisk(P, "gone"), store.walDir(P, "gone")])
+    for (const path of [store.imagePath(P, "gone"), join(imgDir, "gone.json"), store.snapshotsDir(P, "gone"), store.walDisk(P, "gone")])
       assert.ok(!existsSync(path), path);
     assert.equal(store.readWalStat(P, "gone"), null);
   });
@@ -133,12 +132,6 @@ describe("snapshots", () => {
     const removed = await snaps.prune(P, "s", Date.now() + 10 * day);
     assert.equal(removed.length, 1);
     assert.equal(snaps.snapshots(P, "s").length, 1);
-  });
-  test("legacy folder archives are counted", () => {
-    mkdirSync(store.walDir(P, "old"), { recursive: true });
-    writeFileSync(join(store.walDir(P, "old"), "000000010000000000000001.gz"), "x");
-    writeFileSync(join(store.walDir(P, "old"), "000000010000000000000002.gz.tmp"), "x");
-    assert.equal(snaps.legacyWal(P, "old").count, 1);
   });
 });
 

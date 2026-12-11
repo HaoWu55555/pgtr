@@ -3,11 +3,11 @@
  * guest archives meanwhile. A point in time is the newest snapshot before it plus the WAL after.
  */
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { cloneFile, imagePath, snapshotsDir, walDir } from "./store.ts";
+import { cloneFile, imagePath, snapshotsDir } from "./store.ts";
 import { stamp } from "./util.ts";
 
 /** `redo`: the first WAL segment recovery from this snapshot reads (pg_controldata's REDO file). */
@@ -60,12 +60,4 @@ export const prune = async (project: string, image: string, now = Date.now()) =>
     await rm(s.path.replace(/\.img$/, ".json"), { force: true });
   }
   return old;
-};
-
-/** Legacy host-folder archives (before WAL disks): what history shows until the image's next start. */
-export const legacyWal = (project: string, image: string): { count: number; newest: number } => {
-  const dir = walDir(project, image);
-  if (!existsSync(dir)) return { count: 0, newest: 0 };
-  const files = readdirSync(dir).filter((f) => !f.endsWith(".tmp"));
-  return { count: files.length, newest: Math.max(0, ...files.map((f) => statSync(join(dir, f)).mtimeMs)) };
 };

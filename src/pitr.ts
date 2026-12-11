@@ -10,24 +10,23 @@ import { open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type Instance, freePort, instanceUsing, pgQuery, startInstance, stopInstance } from "./guest.ts";
-import { type Snapshot, legacyWal, snapshots } from "./snapshots.ts";
-import { RUNS, cloneFile, hasImage, imagePath, readMeta, readWalStat, removeImage, walDir, walDisk, writeMeta } from "./store.ts";
+import { type Snapshot, snapshots } from "./snapshots.ts";
+import { RUNS, cloneFile, hasImage, imagePath, readMeta, readWalStat, removeImage, walDisk, writeMeta } from "./store.ts";
 import { fail, localTime, log, onInterrupt, waitFor } from "./util.ts";
 
 /** `wal`: archived segments and their bytes as of the last stop; null before the first stop on a disk. */
 export type History = { snapshots: Snapshot[]; wal: { segments: number; bytes: number } | null; from: string | null; to: string | null; live: boolean };
 
-/** The archive's figures are what the guest recorded at its last stop (or a legacy folder's). */
+/** The archive's figures are what the guest recorded at its last stop. */
 export const history = async (project: string, image: string): Promise<History> => {
   const snaps = snapshots(project, image);
   const stat = readWalStat(project, image);
-  const legacy = legacyWal(project, image);
   const live = !!(await instanceUsing(project, image));
-  const newestWal = Math.max(stat?.newest ? Date.parse(stat.newest) : 0, legacy.newest);
+  const newestWal = stat?.newest ? Date.parse(stat.newest) : 0;
   const newestSnap = snaps.at(-1) ? Date.parse(snaps.at(-1)!.takenAt) : 0;
   const newest = Math.max(newestWal, newestSnap);
   const to = live ? new Date().toISOString() : newest ? new Date(newest).toISOString() : null;
-  const wal = stat ? { segments: stat.segments, bytes: stat.bytes } : legacy.count ? { segments: legacy.count, bytes: 0 } : null;
+  const wal = stat ? { segments: stat.segments, bytes: stat.bytes } : null;
   return { snapshots: snaps, wal, from: snaps[0]?.takenAt ?? null, to, live };
 };
 
@@ -93,11 +92,11 @@ export const restore = async (o: {
   const tmp = `${as}.building`;
   const id = `restore-${project}-${as}`;
   const disk = walDisk(project, source);
-  const walFrom = existsSync(disk) ? join(RUNS, `${id}.walsrc.ext4`) : existsSync(walDir(project, source)) ? walDir(project, source) : null;
+  const walFrom = existsSync(disk) ? join(RUNS, `${id}.walsrc.ext4`) : null;
   const cleanup = async () => {
     await stopInstance(id, { snapshot: false, quiet: true }).catch(() => {});
     await removeImage(project, tmp);
-    if (walFrom && walFrom !== walDir(project, source)) await rm(walFrom, { force: true });
+    if (walFrom) await rm(walFrom, { force: true });
     await rm(lock, { force: true });
   };
   const unregister = onInterrupt(cleanup);
@@ -146,14 +145,12 @@ export const restore = async (o: {
     if (o.snapshot) log("  exactly that snapshot, nothing to replay");
     else if (!walFrom) log("  replay nothing — no archived WAL, so it is that snapshot");
     else {
-      if (walFrom !== walDir(project, source)) {
-        // What the guest wrote may still be in the Mac's file cache; the clone must see it.
-        const fd = await open(disk, "r");
-        await fd.sync();
-        await fd.close();
-        // A clone of the archive disk: the source may be writing to it; ext4's journal makes the copy whole.
-        await cloneFile(disk, walFrom);
-      }
+      // What the guest wrote may still be in the Mac's file cache; the clone must see it.
+      const fd = await open(disk, "r");
+      await fd.sync();
+      await fd.close();
+      // A clone of the archive disk: the source may be writing to it; ext4's journal makes the copy whole.
+      await cloneFile(disk, walFrom);
       try {
         await replay(target);
       } catch (error) {
