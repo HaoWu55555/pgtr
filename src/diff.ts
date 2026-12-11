@@ -51,7 +51,13 @@ export const withSide = async <T>(project: string, spec: SideSpec, fn: (side: Si
     await ensureDaemon();
     await daemon(`/warm?id=${server.name}`);
     const exec = (script: string) => guestExec(server.name, script);
-    return fn({ label: server.name === spec.name ? spec.name : `${spec.name} (served by ${server.name})`, url: urlOf(server), exec, user: meta.user, db: meta.db });
+    return fn({
+      label: server.name === spec.name ? spec.name : `${spec.name} (served by ${server.name})`,
+      url: urlOf(server),
+      exec,
+      user: meta.user,
+      db: meta.db,
+    });
   }
   let result: T | undefined;
   await quiesce(project, [image], async () => {
@@ -98,7 +104,17 @@ export const unifiedDiff = (a: string, b: string, labelA: string, labelB: string
 const colorize = (diff: string) =>
   diff
     .split("\n")
-    .map((l) => (l.startsWith("+++") || l.startsWith("---") ? `\x1b[1m${l}\x1b[0m` : l.startsWith("+") ? `\x1b[32m${l}\x1b[0m` : l.startsWith("-") ? `\x1b[31m${l}\x1b[0m` : l.startsWith("@@") ? `\x1b[36m${l}\x1b[0m` : l))
+    .map((l) =>
+      l.startsWith("+++") || l.startsWith("---")
+        ? `\x1b[1m${l}\x1b[0m`
+        : l.startsWith("+")
+          ? `\x1b[32m${l}\x1b[0m`
+          : l.startsWith("-")
+            ? `\x1b[31m${l}\x1b[0m`
+            : l.startsWith("@@")
+              ? `\x1b[36m${l}\x1b[0m`
+              : l,
+    )
     .join("\n");
 
 // --- Row counts -------------------------------------------------------------------------
@@ -167,7 +183,11 @@ export const resolveTable = (tables: string[], name: string): string => {
 };
 
 const columnsOf = async (sql: postgres.Sql, table: string) =>
-  (await sql<{ a: string }[]>`select attname as a from pg_attribute where attrelid = ${qualified(table)}::regclass and attnum > 0 and not attisdropped order by attnum`).map((r) => r.a);
+  (
+    await sql<
+      { a: string }[]
+    >`select attname as a from pg_attribute where attrelid = ${qualified(table)}::regclass and attnum > 0 and not attisdropped order by attnum`
+  ).map((r) => r.a);
 
 const primaryKeyOf = async (sql: postgres.Sql, table: string) =>
   (

@@ -34,7 +34,10 @@ before(async () => {
   ports.push(await freePort(), await freePort(), await freePort());
   const db = (name: string, port: number, internal: number) => ({ name, project: "t", port, internal, image: "nothing", pitr: false });
   writeFileSync(join(home, "dbs.json"), JSON.stringify({ a: db("a", ports[0]!, 39901), b: db("b", ports[1]!, 39902) }));
-  child = spawn(process.execPath, [CLI, "daemon", "run"], { env: { ...process.env, PGTR_HOME: home, PGTR_UI_PORT: String(ports[2]), PGTR_PORT_RETRY_SEC: "1" }, stdio: "ignore" });
+  child = spawn(process.execPath, [CLI, "daemon", "run"], {
+    env: { ...process.env, PGTR_HOME: home, PGTR_UI_PORT: String(ports[2]), PGTR_PORT_RETRY_SEC: "1" },
+    stdio: "ignore",
+  });
   for (let i = 0; i < 100 && !(await daemonUp()); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(await daemonUp(), "the daemon came up");
 });
@@ -45,7 +48,10 @@ after(() => {
 
 describe("daemon", () => {
   test("lists every registered database, stopped", async () => {
-    assert.deepEqual((await status()).map((e) => [e.name, e.state]).sort(), [["a", "stopped"], ["b", "stopped"]]);
+    assert.deepEqual((await status()).map((e) => [e.name, e.state]).sort(), [
+      ["a", "stopped"],
+      ["b", "stopped"],
+    ]);
   });
 
   test("pauses are counted: the database stays paused until the last one is released", async () => {
@@ -83,10 +89,16 @@ describe("daemon", () => {
   test("a database taken out of the registry goes away", async () => {
     writeFileSync(join(home, "dbs.json"), JSON.stringify({ a: { name: "a", project: "t", port: ports[0], internal: 39901, image: "nothing", pitr: false } }));
     await daemon("/reload");
-    assert.deepEqual((await status()).map((e) => e.name), ["a"]);
+    assert.deepEqual(
+      (await status()).map((e) => e.name),
+      ["a"],
+    );
     const refused = await new Promise<boolean>((resolve) => {
       const s = net.connect({ host: "127.0.0.1", port: ports[1]! });
-      s.once("connect", () => (s.destroy(), resolve(false)));
+      s.once("connect", () => {
+        s.destroy();
+        resolve(false);
+      });
       s.once("error", () => resolve(true));
     });
     assert.ok(refused, "its port is closed");
@@ -113,10 +125,20 @@ describe("daemon", () => {
   test("a port something else holds is reported, not fatal, and taken once it's free", async () => {
     const holder = net.createServer();
     await new Promise<void>((r) => holder.listen(ports[1]!, "127.0.0.1", r));
-    writeFileSync(join(home, "dbs.json"), JSON.stringify({ a: { name: "a", project: "t", port: ports[0], internal: 39901, image: "nothing", pitr: false }, c: { name: "c", project: "t", port: ports[1], internal: 39903, image: "nothing", pitr: false } }));
+    writeFileSync(
+      join(home, "dbs.json"),
+      JSON.stringify({
+        a: { name: "a", project: "t", port: ports[0], internal: 39901, image: "nothing", pitr: false },
+        c: { name: "c", project: "t", port: ports[1], internal: 39903, image: "nothing", pitr: false },
+      }),
+    );
     await daemon("/reload");
     let open = true;
-    const closeHolder = () => (open ? ((open = false), new Promise<void>((r) => holder.close(() => r()))) : Promise.resolve());
+    const closeHolder = () => {
+      if (!open) return Promise.resolve();
+      open = false;
+      return new Promise<void>((r) => holder.close(() => r()));
+    };
     try {
       type Listening = { name: string; listening: boolean; listenError: string | null }[];
       const c = async () => ((await daemon("/status", "GET")) as Listening).find((e) => e.name === "c")!;
@@ -131,7 +153,10 @@ describe("daemon", () => {
       assert.equal((await c()).listenError, null);
       const accepted = await new Promise<boolean>((resolve) => {
         const s = net.connect({ host: "127.0.0.1", port: ports[1]! });
-        s.once("connect", () => (s.destroy(), resolve(true)));
+        s.once("connect", () => {
+          s.destroy();
+          resolve(true);
+        });
         s.once("error", () => resolve(false));
       });
       assert.ok(accepted, "the daemon answers on it");

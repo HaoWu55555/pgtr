@@ -1,4 +1,4 @@
-# Typecheck and unit tests on every push to main and every pull request.
+# Format check, typecheck and unit tests on every push to main and every pull request.
 # macOS because the tests make APFS clones (cp -c). The guest tests need the OS layer and a few
 # minutes of real guests, so they stay a local step: npm run test:guests.
 name: CI
@@ -31,5 +31,6 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm run format:check
       - run: npm run typecheck
       - run: npm test

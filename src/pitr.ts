@@ -73,10 +73,18 @@ export const restore = async (o: {
   const live = await instanceUsing(project, source);
   if (live?.pitr) await flushWal(live);
 
-  const base = o.snapshot ? (snaps.find((s) => s.name === o.snapshot) ?? fail(`snapshot ${o.snapshot} of '${source}' is gone (past the time-travel window)`)) : pickSnapshot(snaps, o.point?.at ?? o.target);
+  const base = o.snapshot
+    ? (snaps.find((s) => s.name === o.snapshot) ?? fail(`snapshot ${o.snapshot} of '${source}' is gone (past the time-travel window)`))
+    : pickSnapshot(snaps, o.point?.at ?? o.target);
   if (!base) fail(`the earliest point '${source}' can go back to is ${localTime(snaps[0]!.takenAt)}`);
   const target = o.point ? null : o.target;
-  const when = o.point ? `restore point ${o.point.name}` : o.snapshot ? `its snapshot of ${localTime(base.takenAt)}` : o.target ? localTime(o.target) : "its newest point";
+  const when = o.point
+    ? `restore point ${o.point.name}`
+    : o.snapshot
+      ? `its snapshot of ${localTime(base.takenAt)}`
+      : o.target
+        ? localTime(o.target)
+        : "its newest point";
 
   log(`Restoring '${source}' as of ${when} into '${as}':`);
   log(`  base   snapshot ${localTime(base.takenAt)} (${base.reason})`);

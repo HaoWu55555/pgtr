@@ -28,11 +28,16 @@ const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 const image = (name: string, parent: string | null, extra: Record<string, unknown> = {}, content = name) => {
   mkdirSync(imgDir, { recursive: true });
   writeFileSync(join(imgDir, `${name}.img`), content);
-  writeFileSync(join(imgDir, `${name}.json`), JSON.stringify({ parent, parentBuilt: null, createdAt: iso(30 * day), via: parent ? "branch" : "create", user: "dev", db: "devdb", ...extra }));
+  writeFileSync(
+    join(imgDir, `${name}.json`),
+    JSON.stringify({ parent, parentBuilt: null, createdAt: iso(30 * day), via: parent ? "branch" : "create", user: "dev", db: "devdb", ...extra }),
+  );
 };
 const registry = (dbs: Record<string, { image: string; pitr?: boolean }>) =>
   store.writeRegistry(
-    Object.fromEntries(Object.entries(dbs).map(([name, d], i) => [name, { name, project: P, port: 25000 + i, internal: 39500 + i, image: d.image, pitr: d.pitr ?? false }])),
+    Object.fromEntries(
+      Object.entries(dbs).map(([name, d], i) => [name, { name, project: P, port: 25000 + i, internal: 39500 + i, image: d.image, pitr: d.pitr ?? false }]),
+    ),
   );
 const fresh = async () => {
   const { rmSync } = await import("node:fs");
@@ -60,7 +65,10 @@ describe("util", () => {
     assert.equal(util.parseTime("45 mins ago", now).toISOString(), "2026-12-02T11:15:00.000Z");
   });
   test("fail throws a UserError the CLI prints alone", () => {
-    assert.throws(() => util.fail("nope"), (e: unknown) => e instanceof util.UserError && e.message === "nope");
+    assert.throws(
+      () => util.fail("nope"),
+      (e: unknown) => e instanceof util.UserError && e.message === "nope",
+    );
   });
 });
 
@@ -122,7 +130,10 @@ describe("snapshots", () => {
     const b = await snaps.takeSnapshot(P, "s", "stop");
     assert.notEqual(a.name, b.name);
     const list = snaps.snapshots(P, "s");
-    assert.deepEqual(list.map((x) => x.reason), ["first start", "stop"]);
+    assert.deepEqual(
+      list.map((x) => x.reason),
+      ["first start", "stop"],
+    );
     assert.equal(list[0]?.redo, "000000010000000000000003");
   });
   test("prune keeps the newest even past retention", async () => {
@@ -142,7 +153,10 @@ describe("journal on disk", () => {
     await journal.record("d", { at: "2026-12-02T09:00:00Z", kind: "serve", image: "a", prev: null, why: "add" });
     const { appendFileSync } = await import("node:fs");
     appendFileSync(join(home, "journal", "d.jsonl"), '{"at": "broken\n');
-    assert.deepEqual(journal.readJournal("d").map((e) => e.at), ["2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z"]);
+    assert.deepEqual(
+      journal.readJournal("d").map((e) => e.at),
+      ["2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z"],
+    );
     assert.deepEqual([...journal.allJournals().keys()], ["d"]);
   });
 });
@@ -164,7 +178,10 @@ describe("ops", () => {
     await registry({ "app-dev": { image: "main" } });
     await ops.branchImage(P, "app-dev", "snap");
     assert.ok(existsSync(join(imgDir, "snap.img")));
-    assert.deepEqual(journal.readJournal("app-dev").map((e) => e.kind), ["branch"]);
+    assert.deepEqual(
+      journal.readJournal("app-dev").map((e) => e.kind),
+      ["branch"],
+    );
     await assert.rejects(ops.branchImage(P, "main", "snap"), /already exists/);
     await assert.rejects(ops.branchImage(P, "main", "Bad"), /bad image name/);
   });
@@ -179,7 +196,10 @@ describe("ops", () => {
     await ops.resetImage(P, plan);
     assert.equal(readFileSync(join(imgDir, "work.img"), "utf8"), "BASE");
     assert.equal(store.readMeta(P, "work").pinned, true);
-    assert.deepEqual(journal.readJournal("app-dev").map((e) => e.kind), ["reset"]);
+    assert.deepEqual(
+      journal.readJournal("app-dev").map((e) => e.kind),
+      ["reset"],
+    );
     image("orphan", "vanished");
     assert.throws(() => ops.resetPlan(P, "orphan"), /no longer exists/);
   });
@@ -242,7 +262,10 @@ describe("ops", () => {
     image("other", null);
     image("other-at-1", "other", { via: "restore", createdAt: iso(1000) });
     await registry({ d: { image: "main" } });
-    assert.deepEqual((await ops.unservedRestores("d")).map((c) => c.name), ["main-at-1"]);
+    assert.deepEqual(
+      (await ops.unservedRestores("d")).map((c) => c.name),
+      ["main-at-1"],
+    );
   });
 
   test("listImages: tree parent, served-ever and rebuilt parents", async () => {
@@ -323,7 +346,10 @@ describe("ops", () => {
     const { readInstance } = await import("../src/guest.ts");
     const dir = join(home, "run", "fake");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "instance.json"), JSON.stringify({ id: "fake", project: P, image: "x", port: 1, pid: process.pid, pitr: false, user: "dev", db: "devdb" }));
+    writeFileSync(
+      join(dir, "instance.json"),
+      JSON.stringify({ id: "fake", project: P, image: "x", port: 1, pid: process.pid, pitr: false, user: "dev", db: "devdb" }),
+    );
     assert.equal(await readInstance("fake"), null);
   });
 
@@ -336,8 +362,18 @@ describe("ops", () => {
     await ops.setDb("d", { image: "c" });
     await store.removeImage(P, "b");
     const h = await ops.dbHistory("d");
-    assert.deepEqual(h.stretches.map((s) => [s.image, s.exists]), [["c", true], ["b", false], ["c", true]]);
-    assert.deepEqual(h.recent.map((r) => r.image), []);
+    assert.deepEqual(
+      h.stretches.map((s) => [s.image, s.exists]),
+      [
+        ["c", true],
+        ["b", false],
+        ["c", true],
+      ],
+    );
+    assert.deepEqual(
+      h.recent.map((r) => r.image),
+      [],
+    );
     assert.equal(h.previous, "b");
   });
 });

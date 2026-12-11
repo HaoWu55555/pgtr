@@ -55,7 +55,14 @@ type Endpoint = {
 
 type Pipe = { client: net.Socket; upstream: net.Socket | null };
 
-export type EndpointStatus = Db & { state: State; connections: number; listening: boolean; listenError: string | null; lastError: string | null; retryIn: number };
+export type EndpointStatus = Db & {
+  state: State;
+  connections: number;
+  listening: boolean;
+  listenError: string | null;
+  lastError: string | null;
+  retryIn: number;
+};
 
 /** After two failed starts in a row, wait 10 s, 20 s, 40 s… (at most a minute) before the next. */
 export const backoffMs = (failures: number) => (failures < 2 ? 0 : Math.min(60_000, 10_000 * 2 ** (failures - 2)));
@@ -120,7 +127,9 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
         continue;
       }
       if (!force && Date.now() < ep.retryAt)
-        throw new Error(`${ep.db.name} failed to start ${ep.failures} times in a row (${ep.lastError}); next try in ${Math.ceil((ep.retryAt - Date.now()) / 1000)} s`);
+        throw new Error(
+          `${ep.db.name} failed to start ${ep.failures} times in a row (${ep.lastError}); next try in ${Math.ceil((ep.retryAt - Date.now()) / 1000)} s`,
+        );
       ep.state = "starting";
       const { db } = ep;
       say(`${db.name}  starting  ${db.project}/${db.image} → internal :${db.internal}`);
@@ -152,7 +161,9 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
           ep.lastError = (error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "unknown";
           ep.retryAt = Date.now() + backoffMs(ep.failures);
           const wait = backoffMs(ep.failures);
-          say(`${db.name}  FAILED to start — ${error instanceof Error ? error.message.split("\n").slice(0, 3).join(" | ") : error}${wait ? ` · next try in ${wait / 1000} s` : ""}`);
+          say(
+            `${db.name}  FAILED to start — ${error instanceof Error ? error.message.split("\n").slice(0, 3).join(" | ") : error}${wait ? ` · next try in ${wait / 1000} s` : ""}`,
+          );
           throw error;
         },
       );
@@ -218,8 +229,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
       const server = net.createServer((client) => accept(ep, client));
       server.once("error", (error) => {
         ep.listener = null;
-        if (ep.listenError !== error.message)
-          say(`${ep.db.name}  can't listen on :${ep.db.port} — ${error.message} (trying again every ${portRetrySec()} s)`);
+        if (ep.listenError !== error.message) say(`${ep.db.name}  can't listen on :${ep.db.port} — ${error.message} (trying again every ${portRetrySec()} s)`);
         ep.listenError = error.message;
         resolve();
       });
@@ -336,7 +346,23 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
         ep.db = db;
         continue;
       }
-      const fresh: Endpoint = { db, state: "stopped", pipes: new Set(), busy: null, waiters: [], idle: null, listener: null, gone: false, pauses: 0, lease: null, pausing: null, failures: 0, lastError: null, retryAt: 0, listenError: null };
+      const fresh: Endpoint = {
+        db,
+        state: "stopped",
+        pipes: new Set(),
+        busy: null,
+        waiters: [],
+        idle: null,
+        listener: null,
+        gone: false,
+        pauses: 0,
+        lease: null,
+        pausing: null,
+        failures: 0,
+        lastError: null,
+        retryAt: 0,
+        listenError: null,
+      };
       const live = await readInstance(db.name);
       if (live && adoptable(live, db)) {
         fresh.state = "running";

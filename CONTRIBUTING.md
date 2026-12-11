@@ -14,11 +14,15 @@ npm ci
 pgtr is TypeScript run directly by Node (≥ 24), with no build step. Two rules follow from that:
 relative imports end in `.ts`, and type-only imports say `type`. Node only — no Bun or Deno APIs.
 
+`npm run format` formats the code with [Biome](https://biomejs.dev) (settings in `biome.json`); CI
+fails a pull request whose code isn't formatted.
+
 ## Tests
 
 ```bash
 npm test                  # ~15 s, no guests
 npm run typecheck
+npm run format:check      # npm run format fixes it
 npm run test:guests       # ~3 min, real guests
 ```
 

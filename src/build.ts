@@ -276,7 +276,9 @@ export const createImage = async (o: CreateOptions) => {
           } else {
             // Its workers share the guest's emulated CPUs with Postgres, so half of them; no tools on the Mac, at a cost.
             const jobs = Math.max(2, Math.floor(BUILD_CPUS / 2));
-            log(`\nRestoring ${o.dump ? basename(o.dump) : "the dump"} inside the guest (${jobs} jobs; no pg_restore 18+ on the Mac — installing libpq makes big restores much faster)…`);
+            log(
+              `\nRestoring ${o.dump ? basename(o.dump) : "the dump"} inside the guest (${jobs} jobs; no pg_restore 18+ on the Mac — installing libpq makes big restores much faster)…`,
+            );
             const restored = await exec(`pg_restore --no-owner --no-privileges -j ${jobs} ${local} /ctl/in.dump`);
             if (restored.err.trim()) log(restored.err.trim().replace(/^/gm, "    "));
             code = restored.code;

@@ -18,13 +18,17 @@ const imgDir = join(home, "projects", "p", "images");
 const old = (path: string) => utimesSync(path, new Date(Date.now() - 7 * 3_600_000), new Date(Date.now() - 7 * 3_600_000));
 const fresh = async () => {
   const { rmSync } = await import("node:fs");
-  for (const d of ["projects", "run", "journal", "dbs.json", "dbs.json.lock", "dbs.json.lock.clearing"]) rmSync(join(home, d), { recursive: true, force: true });
+  for (const d of ["projects", "run", "journal", "dbs.json", "dbs.json.lock", "dbs.json.lock.clearing"])
+    rmSync(join(home, d), { recursive: true, force: true });
   mkdirSync(imgDir, { recursive: true });
   mkdirSync(join(home, "run"), { recursive: true });
 };
 const image = (name: string) => {
   writeFileSync(join(imgDir, `${name}.img`), "x");
-  writeFileSync(join(imgDir, `${name}.json`), JSON.stringify({ parent: null, parentBuilt: null, createdAt: new Date().toISOString(), via: "create", user: "dev", db: "devdb" }));
+  writeFileSync(
+    join(imgDir, `${name}.json`),
+    JSON.stringify({ parent: null, parentBuilt: null, createdAt: new Date().toISOString(), via: "create", user: "dev", db: "devdb" }),
+  );
 };
 
 describe("leftovers", () => {
@@ -126,7 +130,10 @@ describe("registry lock", () => {
       ),
     );
     assert.equal(Object.keys(store.readRegistry()).length, 10);
-    assert.deepEqual(readdirSync(home).filter((f) => f.startsWith("dbs.json.lock")), []);
+    assert.deepEqual(
+      readdirSync(home).filter((f) => f.startsWith("dbs.json.lock")),
+      [],
+    );
   });
   test("clearing a stale lock leaves a live one taken meanwhile", async () => {
     const lock = join(home, "dbs.json.lock");
@@ -144,13 +151,19 @@ describe("registry lock", () => {
     writeFileSync(`${lock}.clearing`, "999998");
     await store.updateRegistry((dbs) => void (dbs.z = { name: "z", project: "p", port: 1, internal: 2, image: "z", pitr: false }));
     assert.ok(store.readRegistry().z);
-    assert.deepEqual(readdirSync(home).filter((f) => f.startsWith("dbs.json.lock")), []);
+    assert.deepEqual(
+      readdirSync(home).filter((f) => f.startsWith("dbs.json.lock")),
+      [],
+    );
   });
   test("an error other than a held lock fails at once", async () => {
     chmodSync(home, 0o555);
     try {
       const started = Date.now();
-      await assert.rejects(store.updateRegistry(() => {}), /EACCES/);
+      await assert.rejects(
+        store.updateRegistry(() => {}),
+        /EACCES/,
+      );
       assert.ok(Date.now() - started < 1000);
     } finally {
       chmodSync(home, 0o755);
@@ -178,7 +191,10 @@ describe("locks", () => {
   test("a lock is never seen empty, and leaves no files of its own", async () => {
     assert.equal(await store.acquireLock(lock()), null);
     assert.equal(readFileSync(lock(), "utf8"), String(process.pid));
-    assert.deepEqual(readdirSync(imgDir).filter((f) => f.startsWith("r.img.lock")), ["r.img.lock"]);
+    assert.deepEqual(
+      readdirSync(imgDir).filter((f) => f.startsWith("r.img.lock")),
+      ["r.img.lock"],
+    );
   });
 });
 
@@ -211,7 +227,10 @@ describe("journal trim", () => {
     await journal.record("d", { at: at(1), kind: "mark", label: "new", image: "b", point: "q" });
     assert.equal(await journal.trimJournal("d", new Date(Date.now() - 50 * 3_600_000)), 2);
     const left = journal.readJournal("d");
-    assert.deepEqual(left.map((e) => (e.kind === "mark" ? e.label : e.kind === "serve" ? e.image : e.kind)), ["b", "new"]);
+    assert.deepEqual(
+      left.map((e) => (e.kind === "mark" ? e.label : e.kind === "serve" ? e.image : e.kind)),
+      ["b", "new"],
+    );
     assert.equal(journal.stretches(left, "b").at(-1)?.image, "b");
     assert.equal(await journal.trimJournal("d", new Date(Date.now() - 50 * 3_600_000)), 0);
   });
@@ -226,7 +245,18 @@ describe("sort-order drift", () => {
   test("doctor reports images whose sort order changed, with the reindex command", async () => {
     image("main");
     image("work");
-    writeFileSync(join(imgDir, "work.json"), JSON.stringify({ parent: null, parentBuilt: null, createdAt: new Date().toISOString(), via: "create", user: "dev", db: "devdb", collationDrift: ["devdb"] }));
+    writeFileSync(
+      join(imgDir, "work.json"),
+      JSON.stringify({
+        parent: null,
+        parentBuilt: null,
+        createdAt: new Date().toISOString(),
+        via: "create",
+        user: "dev",
+        db: "devdb",
+        collationDrift: ["devdb"],
+      }),
+    );
     const issues = await health.checks(null);
     const drift = issues.filter((i) => i.title.includes("sort order"));
     assert.equal(drift.length, 1);

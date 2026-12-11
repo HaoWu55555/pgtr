@@ -40,16 +40,24 @@ CREATE TABLE public.users (
     assert.equal(unifiedDiff(a, a, "a", "b"), "");
     const out = unifiedDiff(a, b, "a: before", "b: after");
     assert.match(out, /^--- a: before\n\+\+\+ b: after\n/);
-    assert.match(out, /^-    id integer NOT NULL$/m);
-    assert.match(out, /^\+    id integer NOT NULL,$/m);
-    assert.match(out, /^\+    email text$/m);
+    assert.match(out, /^- {4}id integer NOT NULL$/m);
+    assert.match(out, /^\+ {4}id integer NOT NULL,$/m);
+    assert.match(out, /^\+ {4}email text$/m);
   });
 });
 
 describe("row counts", () => {
   test("changed, only on one side, and the same", () => {
-    const a = new Map([["public.orders", 100], ["public.users", 5], ["public.old", 3]]);
-    const b = new Map([["public.orders", 1100], ["public.users", 5], ["public.new", 0]]);
+    const a = new Map([
+      ["public.orders", 100],
+      ["public.users", 5],
+      ["public.old", 3],
+    ]);
+    const b = new Map([
+      ["public.orders", 1100],
+      ["public.users", 5],
+      ["public.new", 0],
+    ]);
     const result = compareCounts(a, b);
     assert.deepEqual(result.changed, [
       { table: "public.new", a: null, b: 0 },
@@ -87,16 +95,32 @@ describe("resolveTable", () => {
 
 describe("rows", () => {
   test("by key: added, removed, changed", () => {
-    const a = new Map([["1", "h1"], ["2", "h2"], ["3", "h3"]]);
-    const b = new Map([["1", "h1"], ["2", "hX"], ["4", "h4"]]);
+    const a = new Map([
+      ["1", "h1"],
+      ["2", "h2"],
+      ["3", "h3"],
+    ]);
+    const b = new Map([
+      ["1", "h1"],
+      ["2", "hX"],
+      ["4", "h4"],
+    ]);
     const d = compareRows(a, b, true);
     assert.deepEqual(d, { added: ["4"], removed: ["3"], changed: ["2"], keyed: true });
     assert.equal(formatRows("public.t", d, null), "public.t\n  1 added: 4\n  1 removed: 3\n  1 changed: 2");
   });
 
   test("without a key, rows are a multiset: duplicates count, a change is removed + added", () => {
-    const a = new Map([["0", "x"], ["1", "x"], ["2", "y"]]);
-    const b = new Map([["0", "x"], ["1", "z"], ["2", "y"]]);
+    const a = new Map([
+      ["0", "x"],
+      ["1", "x"],
+      ["2", "y"],
+    ]);
+    const b = new Map([
+      ["0", "x"],
+      ["1", "z"],
+      ["2", "y"],
+    ]);
     const d = compareRows(a, b, false);
     assert.deepEqual([d.added, d.removed, d.changed], [["z"], ["x"], []]);
     assert.equal(formatRows("public.t", d, "no common primary key"), "public.t (no common primary key)\n  1 added\n  1 removed");

@@ -84,7 +84,9 @@ export const stretches = (events: JournalEvent[], current: string): Stretch[] =>
   const out: Stretch[] = [];
   const first = serves[0]!;
   if (first.prev) out.push({ image: first.prev, from: null, to: first.at });
-  serves.forEach((s, i) => out.push({ image: s.image, from: out.length ? s.at : null, to: serves[i + 1]?.at ?? null }));
+  serves.forEach((s, i) => {
+    out.push({ image: s.image, from: out.length ? s.at : null, to: serves[i + 1]?.at ?? null });
+  });
   return out;
 };
 
@@ -134,9 +136,10 @@ export const findMark = (events: JournalEvent[], query: string) => {
 export const everServed = (journals: Map<string, JournalEvent[]>): Set<string> => {
   const out = new Set<string>();
   for (const events of journals.values())
-    for (const e of events) if (e.kind === "serve") {
-      out.add(e.image);
-      if (e.prev) out.add(e.prev);
-    }
+    for (const e of events)
+      if (e.kind === "serve") {
+        out.add(e.image);
+        if (e.prev) out.add(e.prev);
+      }
   return out;
 };

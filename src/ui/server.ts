@@ -101,7 +101,10 @@ export const createUi = (deps: UiDeps, port: number) => {
       case "GET /api/overview": {
         const live = new Map(deps.status().map((e) => [e.name, e]));
         const dbs = Object.values(readRegistry()).map((d) => {
-          const lastServe = readJournal(d.name).filter((e) => e.kind === "serve").at(-1) ?? null;
+          const lastServe =
+            readJournal(d.name)
+              .filter((e) => e.kind === "serve")
+              .at(-1) ?? null;
           const back = lastServe && "prev" in lastServe && lastServe.prev && hasImage(d.project, lastServe.prev) ? lastServe.prev : null;
           return { ...d, state: live.get(d.name)?.state ?? "stopped", connections: live.get(d.name)?.connections ?? 0, url: ops.urlOf(d), lastServe, back };
         });
@@ -172,7 +175,10 @@ export const createUi = (deps: UiDeps, port: number) => {
       case "POST /api/gc": {
         const p = project(body.project);
         const plan = await ops.gcPlan(p, typeof body.older === "string" ? body.older : "14d");
-        return ops.gcRun(p, plan.map((s) => s.name));
+        return ops.gcRun(
+          p,
+          plan.map((s) => s.name),
+        );
       }
       case "POST /api/restore": {
         const p = project(body.project);

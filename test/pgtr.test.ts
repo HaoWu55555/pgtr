@@ -50,10 +50,16 @@ describe("prunePlan", () => {
   const day = 86_400_000;
   const snaps = [snap("2026-11-25T12:00:00Z"), snap("2026-11-28T12:00:00Z"), snap("2026-12-01T12:00:00Z")];
   test("drops snapshots past retention", () => {
-    assert.deepEqual(prunePlan(snaps, now.getTime(), 3 * day).map((s) => s.takenAt), ["2026-11-25T12:00:00Z", "2026-11-28T12:00:00Z"]);
+    assert.deepEqual(
+      prunePlan(snaps, now.getTime(), 3 * day).map((s) => s.takenAt),
+      ["2026-11-25T12:00:00Z", "2026-11-28T12:00:00Z"],
+    );
   });
   test("always keeps the newest snapshot", () => {
-    assert.deepEqual(prunePlan(snaps, now.getTime(), 0).map((s) => s.takenAt), ["2026-11-25T12:00:00Z", "2026-11-28T12:00:00Z"]);
+    assert.deepEqual(
+      prunePlan(snaps, now.getTime(), 0).map((s) => s.takenAt),
+      ["2026-11-25T12:00:00Z", "2026-11-28T12:00:00Z"],
+    );
   });
   test("keeps everything inside the window", () => {
     assert.deepEqual(prunePlan(snaps, now.getTime(), 10 * day), []);
@@ -94,7 +100,8 @@ describe("guest helpers", async () => {
   });
   test("shellQuote survives quotes", async () => {
     const { execFileSync } = await import("node:child_process");
-    for (const word of ["plain", "it's", "a b", "$HOME", "'"]) assert.equal(execFileSync("sh", ["-c", `printf %s ${shellQuote(word)}`], { encoding: "utf8" }), word);
+    for (const word of ["plain", "it's", "a b", "$HOME", "'"])
+      assert.equal(execFileSync("sh", ["-c", `printf %s ${shellQuote(word)}`], { encoding: "utf8" }), word);
   });
   test("guestExec refuses a guest that isn't running", async () => {
     await assert.rejects(guestExec("no-such-guest", "true"), /isn't running/);

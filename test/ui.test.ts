@@ -10,7 +10,8 @@ const home = mkdtempSync(join(tmpdir(), "pgtr-ui-"));
 process.env.PGTR_HOME = home;
 const images = join(home, "projects", "t", "images");
 mkdirSync(images, { recursive: true });
-const meta = (parent: string | null) => JSON.stringify({ parent, parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: parent ? "branch" : "create", user: "dev", db: "devdb" });
+const meta = (parent: string | null) =>
+  JSON.stringify({ parent, parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: parent ? "branch" : "create", user: "dev", db: "devdb" });
 writeFileSync(join(images, "base.img"), "x");
 writeFileSync(join(images, "base.json"), meta(null));
 writeFileSync(join(images, "work.img"), "x");
@@ -22,7 +23,9 @@ writeFileSync(join(home, "dbs.json"), JSON.stringify({ "t-dev": { name: "t-dev",
 const { createUi } = await import("../src/ui/server.ts");
 const { readJournal } = await import("../src/journal.ts");
 const listeners = new Set<(line: string) => void>();
-const broadcast = (line: string) => listeners.forEach((l) => l(line));
+const broadcast = (line: string) => {
+  for (const l of listeners) l(line);
+};
 writeFileSync(join(home, "daemon.log"), "10:00:00  one\n10:00:01  two\n");
 
 let base = "";
@@ -133,7 +136,10 @@ describe("routes", () => {
   });
   test("a database's history works before its journal exists", async () => {
     const h = (await (await call("/api/dbhistory?db=t-dev")).json()) as { stretches: { image: string; from: string | null }[]; marks: unknown[] };
-    assert.deepEqual(h.stretches.map((st) => [st.image, st.from]), [["work", null]]);
+    assert.deepEqual(
+      h.stretches.map((st) => [st.image, st.from]),
+      [["work", null]],
+    );
     assert.deepEqual(h.marks, []);
   });
   test("going back needs an earlier image", async () => {
@@ -147,11 +153,20 @@ describe("routes", () => {
   });
   test("clean up deletes only what the rule still offers", async () => {
     writeFileSync(join(images, "work-at-1.img"), "x");
-    writeFileSync(join(images, "work-at-1.json"), JSON.stringify({ parent: "work", parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: "restore", user: "dev", db: "devdb" }));
+    writeFileSync(
+      join(images, "work-at-1.json"),
+      JSON.stringify({ parent: "work", parentBuilt: null, createdAt: "2026-12-01T00:00:00Z", via: "restore", user: "dev", db: "devdb" }),
+    );
     const offered = (await (await call("/api/cleanup?db=t-dev")).json()) as { name: string }[];
-    assert.deepEqual(offered.map((c) => c.name), ["work-at-1"]);
+    assert.deepEqual(
+      offered.map((c) => c.name),
+      ["work-at-1"],
+    );
     mkdirSync(join(home, "journal"), { recursive: true });
-    writeFileSync(join(home, "journal", "t-dev.jsonl"), `${JSON.stringify({ at: "2026-12-02T00:00:00Z", kind: "serve", image: "work-at-1", prev: "work", why: "restore" })}\n${JSON.stringify({ at: "2026-12-02T01:00:00Z", kind: "serve", image: "work", prev: "work-at-1", why: "back" })}\n`);
+    writeFileSync(
+      join(home, "journal", "t-dev.jsonl"),
+      `${JSON.stringify({ at: "2026-12-02T00:00:00Z", kind: "serve", image: "work-at-1", prev: "work", why: "restore" })}\n${JSON.stringify({ at: "2026-12-02T01:00:00Z", kind: "serve", image: "work", prev: "work-at-1", why: "back" })}\n`,
+    );
     const res = (await (await post("/api/cleanup", { db: "t-dev", images: ["work-at-1"] })).json()) as { deleted: string[] };
     assert.deepEqual(res.deleted, []);
     assert.ok(existsSync(join(images, "work-at-1.img")));
@@ -183,7 +198,7 @@ describe("routes", () => {
     await reader.read(); // the opening comment
     broadcast("12:00:00  t-dev  running");
     const { value } = await reader.read();
-    assert.match(new TextDecoder().decode(value), /data: "12:00:00  t-dev  running"/);
+    assert.match(new TextDecoder().decode(value), /data: "12:00:00 {2}t-dev {2}running"/);
     controller.abort();
   });
   test("an oversized body is refused, other methods too", async () => {

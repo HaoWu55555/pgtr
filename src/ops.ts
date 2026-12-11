@@ -10,7 +10,20 @@ import { withGuest } from "./build.ts";
 import { daemon, ensureDaemon, quiesce, reloadDaemon } from "./client.ts";
 import { instanceUsing, pgQuery, portTaken, runningInstances } from "./guest.ts";
 import { requireSpace } from "./health.ts";
-import { type JournalEvent, allJournals, dropJournal, everServed, findMark, imageAt, marks, previousImage, readJournal, recentlyServed, record, stretches } from "./journal.ts";
+import {
+  type JournalEvent,
+  allJournals,
+  dropJournal,
+  everServed,
+  findMark,
+  imageAt,
+  marks,
+  previousImage,
+  readJournal,
+  recentlyServed,
+  record,
+  stretches,
+} from "./journal.ts";
 import { history, restore } from "./pitr.ts";
 import { prune, snapshots } from "./snapshots.ts";
 import {
@@ -156,7 +169,8 @@ export const setDb = async (name: string, change: Partial<Db>, why = "checkout")
   const before = readRegistry()[name] ?? fail(`no database '${name}'`);
   if (change.image !== undefined) requireImage(before.project, change.image);
   // History kept while time travel was off has a gap no restore could cross, so it starts again.
-  if (change.pitr === true && !before.pitr) await quiesce(before.project, [change.image ?? before.image], () => clearHistory(before.project, change.image ?? before.image));
+  if (change.pitr === true && !before.pitr)
+    await quiesce(before.project, [change.image ?? before.image], () => clearHistory(before.project, change.image ?? before.image));
   const [db, after] = await updateRegistry((dbs) => {
     const current = dbs[name] ?? fail(`no database '${name}'`);
     if (change.port !== undefined) {
@@ -256,8 +270,16 @@ export type GcCandidate = { name: string; reason: string; lastUsedAt: string | n
 export const gcPlan = async (project: string, older: string): Promise<GcCandidate[]> => {
   const limit = parseDuration(older);
   const running = new Set((await runningInstances()).filter((i) => i.project === project).map((i) => i.image));
-  const served = new Set(Object.values(readRegistry()).filter((d) => d.project === project).map((d) => d.image));
-  const projectDbs = new Set(Object.values(readRegistry()).filter((d) => d.project === project).map((d) => d.name));
+  const served = new Set(
+    Object.values(readRegistry())
+      .filter((d) => d.project === project)
+      .map((d) => d.image),
+  );
+  const projectDbs = new Set(
+    Object.values(readRegistry())
+      .filter((d) => d.project === project)
+      .map((d) => d.name),
+  );
   const ever = everServed(new Map([...allJournals()].filter(([db]) => projectDbs.has(db))));
   const names = imageNames(project);
   const reasons = new Map<string, string>();
@@ -294,11 +316,19 @@ export const unservedRestores = async (name: string): Promise<GcCandidate[]> => 
   const names = imageNames(db.project);
   const stale = names.filter((n) => {
     const meta = readMeta(db.project, n);
-    return meta.via === "restore" && !!meta.parent && sources.has(meta.parent) && !ever.has(n) && !meta.pinned && !running.has(n) && !servers(db.project, n).length;
+    return (
+      meta.via === "restore" && !!meta.parent && sources.has(meta.parent) && !ever.has(n) && !meta.pinned && !running.has(n) && !servers(db.project, n).length
+    );
   });
   return keepParents(db.project, names, stale).map((n) => {
     const meta = readMeta(db.project, n);
-    return { name: n, reason: "restored, never served", lastUsedAt: meta.lastUsedAt ?? null, createdAt: meta.createdAt, bytes: allocated(imagePath(db.project, n)) };
+    return {
+      name: n,
+      reason: "restored, never served",
+      lastUsedAt: meta.lastUsedAt ?? null,
+      createdAt: meta.createdAt,
+      bytes: allocated(imagePath(db.project, n)),
+    };
   });
 };
 
@@ -321,7 +351,8 @@ export const restoreTo = async (project: string, sourceName: string, target: Dat
   requireSpace("a restore");
   const result = await restore({ project, source: image, target: markQuery ? null : target, as: name, point, snapshot });
   const dbOrServer = db ?? servers(project, image)[0] ?? null;
-  if (dbOrServer) await record(dbOrServer.name, { at: now(), kind: "restore", image: name, from: image, to: when.toISOString(), ...(markQuery ? { mark: markQuery } : {}) });
+  if (dbOrServer)
+    await record(dbOrServer.name, { at: now(), kind: "restore", image: name, from: image, to: when.toISOString(), ...(markQuery ? { mark: markQuery } : {}) });
   return { image: name, source: image, db: dbOrServer, newest: result.newest, when: localTime(when) };
 };
 
@@ -360,7 +391,10 @@ export const reindex = async (project: string, name: string): Promise<{ image: s
   const work = async (port: number) => {
     const q = <T>(db: string, sql: string) => pgQuery<T>(port, meta.user, db, sql, 60);
     const drifted = (
-      await q<{ d: string }>("postgres", "select datname as d from pg_database where datallowconn and datcollversion is distinct from pg_database_collation_actual_version(oid) order by 1")
+      await q<{ d: string }>(
+        "postgres",
+        "select datname as d from pg_database where datallowconn and datcollversion is distinct from pg_database_collation_actual_version(oid) order by 1",
+      )
     ).map((r) => r.d);
     for (const db of drifted) {
       await q(db, `reindex database ${quoteIdent(db)}`);

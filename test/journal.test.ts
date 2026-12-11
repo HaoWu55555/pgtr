@@ -28,7 +28,10 @@ describe("stretches", () => {
   });
   test("a first switch with a previous image gives that image the time before", () => {
     const list = stretches([serve("2026-12-02T12:00:00Z", "b", "a")], "b");
-    assert.deepEqual(list.map((s) => s.image), ["a", "b"]);
+    assert.deepEqual(
+      list.map((s) => s.image),
+      ["a", "b"],
+    );
     assert.equal(list[0]?.from, null);
   });
 });

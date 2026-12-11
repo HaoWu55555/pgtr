@@ -45,7 +45,8 @@ export const leftovers = async (): Promise<Leftover[]> => {
       const path = join(dir, file);
       if (file.endsWith(".img.lock") && !isAlive(pidIn(path))) out.push({ path, what: "lock of a restore that's no longer running" });
       const building = /^(.+\.building)\.(img|json)$/.exec(file);
-      if (building && !open.has(`${p}/${building[1]}`) && age(path) > STALE_BUILD_MS) out.push({ path, what: "half-made image of an interrupted build, reset or restore" });
+      if (building && !open.has(`${p}/${building[1]}`) && age(path) > STALE_BUILD_MS)
+        out.push({ path, what: "half-made image of an interrupted build, reset or restore" });
     }
   }
   return out;
@@ -72,7 +73,9 @@ const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 export const requireSpace = (action: string) => {
   const { free } = freeBytes();
   if (free < minFreeBytes())
-    fail(`only ${gb(free)} free on the volume holding ${STORE} — ${action} needs at least ${gb(minFreeBytes())}. Free some space (pgtr gc) or lower PGTR_MIN_FREE_GB.`);
+    fail(
+      `only ${gb(free)} free on the volume holding ${STORE} — ${action} needs at least ${gb(minFreeBytes())}. Free some space (pgtr gc) or lower PGTR_MIN_FREE_GB.`,
+    );
 };
 
 // --- Checks -------------------------------------------------------------------------
@@ -88,7 +91,8 @@ export const checks = async (endpoints: { name: string; listening?: boolean; las
   if (!existsSync(OS_LAYER)) issues.push({ level: "error", title: `no OS layer at ${OS_LAYER}`, fix: "pgtr setup" });
   const pkg = join(PKG, "node_modules", "unkernel", "package.json");
   if (!existsSync(CLI)) issues.push({ level: "error", title: "unkernel isn't installed", fix: "pgtr setup" });
-  else if (!readFileSync(pkg, "utf8").includes(`"version": "${UNKERNEL_VERSION}"`)) issues.push({ level: "warn", title: `unkernel isn't the pinned ${UNKERNEL_VERSION}`, fix: "pgtr setup" });
+  else if (!readFileSync(pkg, "utf8").includes(`"version": "${UNKERNEL_VERSION}"`))
+    issues.push({ level: "warn", title: `unkernel isn't the pinned ${UNKERNEL_VERSION}`, fix: "pgtr setup" });
   try {
     await findNode();
   } catch (error) {
@@ -96,20 +100,46 @@ export const checks = async (endpoints: { name: string; listening?: boolean; las
   }
 
   const registry = Object.values(readRegistry());
-  if (registry.length && !endpoints) issues.push({ level: "warn", title: "the daemon isn't running — databases won't answer", fix: existsSync(DAEMON_SOCK) ? "pgtr daemon on (a stale socket is left)" : "pgtr up" });
+  if (registry.length && !endpoints)
+    issues.push({
+      level: "warn",
+      title: "the daemon isn't running — databases won't answer",
+      fix: existsSync(DAEMON_SOCK) ? "pgtr daemon on (a stale socket is left)" : "pgtr up",
+    });
   for (const db of registry) {
-    if (!hasImage(db.project, db.image)) issues.push({ level: "error", title: `${db.name} serves '${db.image}', which doesn't exist`, fix: `pgtr db set ${db.name} --image <another image of ${db.project}>` });
+    if (!hasImage(db.project, db.image))
+      issues.push({
+        level: "error",
+        title: `${db.name} serves '${db.image}', which doesn't exist`,
+        fix: `pgtr db set ${db.name} --image <another image of ${db.project}>`,
+      });
     const ep = endpoints?.find((e) => e.name === db.name);
     if (endpoints && !ep) issues.push({ level: "warn", title: `the daemon doesn't know ${db.name} yet`, fix: "pgtr up" });
-    if (ep && ep.listening === false) issues.push({ level: "error", title: `${db.name} can't listen on :${db.port} — something else has it`, fix: `lsof -nP -iTCP:${db.port} -sTCP:LISTEN shows what; free it (the daemon takes the port within ${portRetrySec()} s) or pgtr db set ${db.name} --port <another>` });
-    if (ep?.lastError) issues.push({ level: "error", title: `${db.name} failed to start: ${ep.lastError}`, fix: `pgtr up ${db.name}, then the guest's console: ${join(RUNS, db.name, "console.log")}` });
+    if (ep && ep.listening === false)
+      issues.push({
+        level: "error",
+        title: `${db.name} can't listen on :${db.port} — something else has it`,
+        fix: `lsof -nP -iTCP:${db.port} -sTCP:LISTEN shows what; free it (the daemon takes the port within ${portRetrySec()} s) or pgtr db set ${db.name} --port <another>`,
+      });
+    if (ep?.lastError)
+      issues.push({
+        level: "error",
+        title: `${db.name} failed to start: ${ep.lastError}`,
+        fix: `pgtr up ${db.name}, then the guest's console: ${join(RUNS, db.name, "console.log")}`,
+      });
   }
   const ports = new Map<number, string[]>();
   for (const db of registry) ports.set(db.port, [...(ports.get(db.port) ?? []), db.name]);
-  for (const [port, names] of ports) if (names.length > 1) issues.push({ level: "error", title: `${names.join(" and ")} share :${port}`, fix: `pgtr db set ${names[1]} --port <another>` });
+  for (const [port, names] of ports)
+    if (names.length > 1) issues.push({ level: "error", title: `${names.join(" and ")} share :${port}`, fix: `pgtr db set ${names[1]} --port <another>` });
 
   const { free } = freeBytes();
-  if (free < minFreeBytes()) issues.push({ level: "error", title: `only ${gb(free)} free — branching, restoring and building are blocked`, fix: "pgtr gc --yes, or free space elsewhere" });
+  if (free < minFreeBytes())
+    issues.push({
+      level: "error",
+      title: `only ${gb(free)} free — branching, restoring and building are blocked`,
+      fix: "pgtr gc --yes, or free space elsewhere",
+    });
   else if (free < 2 * minFreeBytes()) issues.push({ level: "warn", title: `${gb(free)} free — getting low`, fix: "pgtr gc" });
 
   // Recorded at each start, so this never wakes anything.
