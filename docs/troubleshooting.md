@@ -36,8 +36,9 @@ tries again every `PGTR_PORT_RETRY_SEC`, and on `pgtr up`); `pgtr status` shows 
 minute) between tries. Read its `console.log` and `pg.log`, fix the cause, then `pgtr up <db>` to try
 at once.
 
-**"pgtr needs Node >= 24 for unkernel".** Install Node 24 or newer (`nvm install 24`,
-`brew install node`) or point `PGTR_NODE` at one.
+**"pgtr needs Node 24 or newer".** pgtr and its guests run on Node 24 or newer: install one
+(`nvm install 24`, `brew install node`) and run pgtr with it. If the message names `PGTR_NODE`, point
+it at Node 24 or newer, or unset it so the guests use the Node that runs pgtr.
 
 **"no OS layer — run pgtr setup".** Run it; it needs the network once.
 

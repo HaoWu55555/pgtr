@@ -567,6 +567,14 @@ const cmdGc = async (project: string, older: string, yes: boolean) => {
   log(yes ? `\ndeleted ${stale.length} image(s)` : `\n${stale.length} image(s) to clean up. --yes deletes them (permanently).`);
 };
 
+/** package.json's engines only makes npm warn; this says it plainly on an older Node. */
+const NODE_MAJOR = Number(process.versions.node.split(".")[0]);
+
+if (import.meta.main && NODE_MAJOR < 24) {
+  console.error(`pgtr needs Node 24 or newer; this is Node ${process.version} (${process.execPath})`);
+  process.exit(1);
+}
+
 if (import.meta.main)
   await main().catch((error: unknown) => {
     console.error(error instanceof UserError ? error.message : error instanceof Error ? error.message : String(error));

@@ -76,7 +76,7 @@ name means the image it serves.
 | `PGTR_MIN_FREE_GB` | `5` | Below this much free space, branching, restoring and building stop. |
 | `PGTR_UI_PORT` | `7433` | The browser view's port. |
 | `PGTR_PORT_RETRY_SEC` | `30` | How often the daemon tries again for a database whose port something else holds. |
-| `PGTR_NODE` | found | The Node (≥ 24) that runs the guests. `UNKERNEL_NODE` works too. |
+| `PGTR_NODE` | this Node | The Node (≥ 24) that runs the guests. `UNKERNEL_NODE` works too. |
 | `HTTPS_PROXY` | — | Used for `setup`'s downloads, on the Mac and inside the guest. |
 
 For the tests: `PGTR_GUEST_TESTS=1` and `PGTR_TEST_OS` (see [CONTRIBUTING.md](../CONTRIBUTING.md)).

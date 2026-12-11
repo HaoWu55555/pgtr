@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Node 24 or newer runs pgtr**, not only its guests; on an older Node, pgtr says so and stops.
+  The guests use the same Node unless `PGTR_NODE` names another, and pgtr no longer searches nvm or
+  Homebrew for one.
 - **No Postgres tools needed on the Mac.** A small job channel in the guest script runs `pg_dump` and
   `pg_restore` beside the guest's Postgres. `diff` dumps schemas there (always the server's version);
   imports (`image create`/`new` with `--dump`/`--url`) use the Mac's `pg_restore` 18+ when present —

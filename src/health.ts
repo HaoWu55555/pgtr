@@ -92,7 +92,7 @@ export const checks = async (endpoints: { name: string; listening?: boolean; las
   try {
     await findNode();
   } catch (error) {
-    issues.push({ level: "error", title: error instanceof Error ? error.message : String(error), fix: "install Node 24 or newer, or set PGTR_NODE" });
+    issues.push({ level: "error", title: error instanceof Error ? error.message : String(error), fix: "point PGTR_NODE at Node 24 or newer, or unset it" });
   }
 
   const registry = Object.values(readRegistry());
