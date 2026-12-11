@@ -24,7 +24,8 @@ npm run test:guests       # ~3 min, real guests
 
 `npm test` covers the store, snapshots, journal and actions against a throwaway store of tiny APFS
 clones; the browser view's API and access checks; the CLI as a process; and the daemon as a process
-with databases that never boot. Both must pass before a pull request.
+with databases that never boot. Both must pass before a pull request; CI runs them on macOS with
+Node 24 and 26 for every pull request and every push to `main`.
 
 `npm run test:guests` runs real guests end to end in a throwaway store with its own ports: build,
 wake on connect, marks, restores by time and mark across a switch, going back, branching while
