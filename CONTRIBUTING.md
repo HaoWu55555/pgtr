@@ -35,7 +35,7 @@ Node 24 and 26 for every pull request and every push to `main`.
 wake on connect, marks, restores by time and mark across a switch, going back, branching while
 connected, idle stop, a daemon restart adopting its guest, Ctrl-C during `run`, and clean-up. It
 needs the OS layer (`~/.pgtr/os/pg18.ext4`, or `PGTR_TEST_OS`) and never touches your real store or
-daemon. Run it after changing `guest.ts`, `daemon.ts`, `pitr.ts` or `build.ts`.
+daemon. Run it after changing `guest.ts`, `host.ts`, `daemon.ts`, `pitr.ts` or `build.ts`.
 
 ## Trying a change by hand
 
@@ -81,6 +81,7 @@ Close heavy apps first: the numbers are only comparable from the same machine in
 | `src/cli.ts` | commands |
 | `src/store.ts` | paths, image lineage, the registry |
 | `src/guest.ts` | finding Node, boot arguments, starting and stopping guests, the PITR settings |
+| `src/host.ts` | a guest's own process: boots unkernel through its SDK, relays the forwarded port |
 | `src/build.ts` | the OS layer, `image create`, throwaway guests |
 | `src/snapshots.ts` | snapshots and pruning |
 | `src/pitr.ts` | `history`, `restore` |
