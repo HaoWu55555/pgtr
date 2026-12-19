@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from "nod
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { CLI, UNKERNEL_VERSION, findNode, readInstance, runningInstances } from "./guest.ts";
+import { SDK, UNKERNEL_VERSION, findNode, readInstance, runningInstances } from "./guest.ts";
 import { DAEMON_SOCK, OS_LAYER, PKG, RUNS, STORE, hasImage, imageNames, imagesDir, portRetrySec, projects, readMeta, readRegistry } from "./store.ts";
 import { fail, isAlive } from "./util.ts";
 
@@ -90,7 +90,7 @@ export const checks = async (endpoints: { name: string; listening?: boolean; las
   const issues: Issue[] = [];
   if (!existsSync(OS_LAYER)) issues.push({ level: "error", title: `no OS layer at ${OS_LAYER}`, fix: "pgtr setup" });
   const pkg = join(PKG, "node_modules", "unkernel", "package.json");
-  if (!existsSync(CLI)) issues.push({ level: "error", title: "unkernel isn't installed", fix: "pgtr setup" });
+  if (!existsSync(SDK)) issues.push({ level: "error", title: "unkernel isn't installed", fix: "pgtr setup" });
   else if (!readFileSync(pkg, "utf8").includes(`"version": "${UNKERNEL_VERSION}"`))
     issues.push({ level: "warn", title: `unkernel isn't the pinned ${UNKERNEL_VERSION}`, fix: "pgtr setup" });
   try {

@@ -1,7 +1,8 @@
 /**
- * Guests: one unkernel process per running database. It boots the shared OS layer read-only with
- * the image as its data disk, mounts run/<id>/ at /ctl (start script, options, stop signal) and,
- * for a PITR database, its WAL archive at /wal. The guest's Postgres port is forwarded to the host.
+ * Guests: one host process per running database (host.ts, which runs unkernel through its SDK). It
+ * boots the shared OS layer read-only with the image as its data disk, mounts run/<id>/ at /ctl
+ * (start script, options, stop signal) and, for a PITR database, its WAL archive at /wal. The
+ * guest's Postgres port is forwarded to the host.
  */
 
 import { spawn } from "node:child_process";
@@ -10,6 +11,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
 
@@ -20,13 +22,15 @@ import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts"
 export const PINNED_UNKERNEL = "0.3.0-261207-8a09fc1";
 /** PGTR_UNKERNEL_VERSION is for trying other versions in a scratch store (bench/pg.ts does). */
 export const UNKERNEL_VERSION = process.env.PGTR_UNKERNEL_VERSION || PINNED_UNKERNEL;
-export const CLI = join(PKG, "node_modules", "unkernel", "dist", "cli.mjs");
+/** unkernel's SDK, installed at setup; each guest's host process (host.ts) loads it. */
+export const SDK = join(PKG, "node_modules", "unkernel", "dist", "node.mjs");
+const HOST = fileURLToPath(new URL("./host.ts", import.meta.url));
 export const PG_BIN = "/usr/lib/postgresql/18/bin";
 export const NODE_ENV = { NODE_USE_ENV_PROXY: "1" };
 
 export const ensureUnkernel = async () => {
   const installed = join(PKG, "node_modules", "unkernel", "package.json");
-  if (existsSync(CLI) && readFileSync(installed, "utf8").includes(`"version": "${UNKERNEL_VERSION}"`)) return;
+  if (existsSync(SDK) && readFileSync(installed, "utf8").includes(`"version": "${UNKERNEL_VERSION}"`)) return;
   log(`Installing unkernel ${UNKERNEL_VERSION} into ${PKG}`);
   await mkdir(PKG, { recursive: true });
   await run(["npm", "install", "--prefix", PKG, "--no-audit", "--no-fund", `unkernel@${UNKERNEL_VERSION}`]);
@@ -75,10 +79,15 @@ export type BootOptions = {
   disks?: string[];
 };
 
-/** The guest waits for the 9p mount, then runs /ctl/guest.sh and powers off. */
+/**
+ * A guest's host process: host.ts boots unkernel through its SDK, one process per guest. The guest
+ * waits for the 9p mount, then runs /ctl/guest.sh and powers off.
+ */
 export const bootArgs = async (o: BootOptions): Promise<string[]> => [
   ...(await findNode()),
-  CLI,
+  HOST,
+  "--sdk",
+  SDK,
   "--distro",
   o.distro ?? OS_LAYER,
   ...(o.disks ?? []).flatMap((disk) => ["--disk", disk]),

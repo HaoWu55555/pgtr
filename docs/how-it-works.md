@@ -4,8 +4,9 @@
 
 [unkernel](https://github.com/pithings/unkernel) is a real Linux kernel compiled to WebAssembly.
 Node loads it like a module; programs inside are ordinary arm64 Linux binaries, run by its built-in
-CPU emulator with a JIT. Each running database is one unkernel process — a *guest* — so a database
-is as cheap to start and stop as a process, and needs nothing installed on the Mac but Node.
+CPU emulator with a JIT. Each running database is one Node process — a *guest* — that runs
+unkernel through its JavaScript SDK (`src/host.ts`), so a database is as cheap to start and stop as a
+process, a guest that crashes takes no other with it, and nothing is needed on the Mac but Node.
 
 A guest boots three things:
 

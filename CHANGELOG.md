@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Guests run on unkernel's SDK, not its CLI.** Each guest is still its own process, now
+  `src/host.ts`, which boots unkernel through its JavaScript API with the same disks, mount, port
+  and options. Nothing changes for databases; it opens the SDK's snapshots, block devices and host
+  commands to pgtr.
 - **Sturdier locks and edges.** The registry lock survives a release mid-check and two processes
   clearing one stale lock; a restore that died no longer leaves a lock to delete by hand. The login
   agent's plist is escaped, so paths with `&`, `<` or `>` work; the browser view stops reading
