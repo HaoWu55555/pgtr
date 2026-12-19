@@ -6,6 +6,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -162,7 +163,12 @@ export type Instance = {
   cpus?: number;
   mem?: number;
   pgOptions?: string;
+  /** GUEST_REV of the pgtr that started it; missing for guests from before it was recorded. */
+  rev?: string;
 };
+
+/** A guest that runs older guest code than this pgtr's: it changes only at the guest's next start. */
+export const staleGuest = (instance: Instance) => instance.rev !== GUEST_REV;
 
 const instanceDir = (id: string) => join(RUNS, id);
 
@@ -244,6 +250,12 @@ fi
 sync
 `;
 
+/**
+ * What a guest runs, as a short hash: its host process, its script and the unkernel behind them.
+ * Recorded with each guest, so one started before an update can be told apart (pgtr restart).
+ */
+export const GUEST_REV = createHash("sha256").update(readFileSync(HOST)).update(GUEST_SH).update(UNKERNEL_VERSION).digest("hex").slice(0, 12);
+
 /** A job's result from inside a guest. */
 export type ExecResult = { code: number; out: string; err: string };
 
@@ -256,7 +268,7 @@ export const guestExec = async (id: string, script: string, { timeoutMs = 6 * 3_
   const ctl = instanceDir(id);
   if (!(await readInstance(id))) throw new UserError(`${id} isn't running`);
   if (!existsSync(join(ctl, "exec-ready")))
-    throw new UserError(`${id}'s guest was started by an older pgtr and can't run tools — restart it once (pgtr down ${id}; it wakes on the next connection)`);
+    throw new UserError(`${id}'s guest was started by an older pgtr and can't run tools — restart it once: pgtr restart ${id}`);
   const base = join(ctl, "exec", `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   await writeFile(`${base}.tmp`, `export PATH="$PATH:${PG_BIN}"\n${script}\n`);
   await rename(`${base}.tmp`, `${base}.sh`);
@@ -388,6 +400,7 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
     ...(spec.cpus ? { cpus: spec.cpus } : {}),
     ...(spec.mem ? { mem: spec.mem } : {}),
     ...(spec.pgOptions ? { pgOptions: spec.pgOptions } : {}),
+    rev: GUEST_REV,
   };
   await writeFile(join(ctl, "instance.json"), `${JSON.stringify(instance)}\n`);
 

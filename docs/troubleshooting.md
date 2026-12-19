@@ -55,8 +55,11 @@ text differently, so text indexes built before may be out of order (Postgres war
 pgtr checks at every start; `pgtr reindex <db|img>` rebuilds the indexes and records the new version.
 
 **"…'s guest was started by an older pgtr and can't run tools".** A database that was already
-running when you updated pgtr: `pgtr down <db>`, and the next connection starts it with the new
-guest script.
+running when you updated pgtr: `pgtr restart <db>` starts it with the new guest script.
+
+**After updating pgtr.** `pgtr daemon restart` puts the daemon on the new code without stopping
+any database. Databases that were running keep their old guest until their next start; `status`
+marks them "older code", and `pgtr restart --stale` restarts them all.
 
 **A restore from a dump takes hours.** pgtr found no `pg_restore` 18+ on the Mac and restored inside
 the guest. `brew install libpq` (pgtr finds it in Homebrew's `libpq` even off `PATH`) and run it

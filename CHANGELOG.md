@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Restarts after an update.** `pgtr daemon restart` puts the daemon on the code on disk (through
+  launchd when the login agent runs it) and keeps every database up; `pgtr restart [<db>…]` stops
+  and starts databases. Each guest now records which guest code it runs, so `status`, `doctor` and
+  the browser view's banner name databases still on code from before an update, and a daemon that
+  is — `pgtr restart --stale` restarts just those databases.
 - **Guests run on unkernel's SDK, not its CLI.** Each guest is still its own process, now
   `src/host.ts`, which boots unkernel through its JavaScript API with the same disks, mount, port
   and options. Nothing changes for databases; it opens the SDK's snapshots, block devices and host

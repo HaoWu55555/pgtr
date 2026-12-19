@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { EndpointStatus } from "./daemon.ts";
+import type { DaemonInfo, EndpointStatus } from "./daemon.ts";
 import { runningInstances, stopInstance } from "./guest.ts";
 import { DAEMON_LOG, DAEMON_OUT, DAEMON_SOCK, STORE } from "./store.ts";
 import { fail, log, onInterrupt, run, waitFor } from "./util.ts";
@@ -47,6 +47,15 @@ export const daemonUp = async (): Promise<boolean> => {
 };
 
 export const endpoints = async () => (await daemon("/status", "GET")) as EndpointStatus[];
+
+/** Which code the daemon runs, and its pid; null when it isn't running or is too old to say. */
+export const daemonInfo = async (): Promise<DaemonInfo | null> => {
+  try {
+    return (await daemon("/info", "GET")) as DaemonInfo;
+  } catch {
+    return null;
+  }
+};
 
 /** The daemon, started in the background when it isn't running (and no LaunchAgent restarts it). */
 export const ensureDaemon = async () => {
@@ -187,4 +196,25 @@ export const daemonOff = async () => {
   await waitFor(async () => !(await daemonUp()), 30);
   for (const i of await runningInstances()) if (!i.id.startsWith("build-") && !i.id.startsWith("run-")) await stopInstance(i.id);
   log("daemon off — databases stopped; any pgtr command that needs one starts the daemon again (without login start)");
+};
+
+/**
+ * A new daemon on the code on disk now. Running guests are left for it to adopt, so databases stay
+ * up; their clients reconnect. Through launchd when the login agent runs it, so launchd keeps owning it.
+ */
+export const daemonRestart = async () => {
+  const before = (await daemonUp()) ? ((await daemonInfo())?.pid ?? 0) : null;
+  const kicked = agentInstalled() && (await run(["launchctl", "kickstart", "-k", `${domain()}/${LABEL}`], { quiet: true, allowFailure: true })) === 0;
+  if (!kicked) {
+    if (before !== null) {
+      await daemon("/shutdown").catch(() => {});
+      if (!(await waitFor(async () => !(await daemonUp()), 30))) fail(`the daemon didn't shut down — see ${DAEMON_LOG}`);
+    }
+    await ensureDaemon();
+  }
+  const fresh = async () => {
+    const info = await daemonInfo();
+    return !!info && info.pid !== before;
+  };
+  if (!(await waitFor(fresh, 30))) fail(`the daemon didn't come back — see ${DAEMON_LOG}`);
 };

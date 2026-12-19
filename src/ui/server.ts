@@ -22,6 +22,8 @@ import { UserError } from "../util.ts";
 
 export type UiDeps = {
   status: () => EndpointStatus[];
+  /** The daemon's codeRev from when it started, so the banner can say it runs older code. */
+  rev?: string;
   wake: (name: string) => Promise<void>;
   stop: (name: string) => Promise<void>;
   /** Calls `listener` with each daemon log line; returns the unsubscribe. */
@@ -136,7 +138,7 @@ export const createUi = (deps: UiDeps, port: number) => {
         return ops.serveBack(str(body.db, "db"));
       case "GET /api/health": {
         // The checks spawn Node to test JSPI; the page asks on every refresh, so they're cached a little.
-        if (!healthCache || Date.now() - healthCache.at > 30_000) healthCache = { at: Date.now(), issues: await checks(deps.status()) };
+        if (!healthCache || Date.now() - healthCache.at > 30_000) healthCache = { at: Date.now(), issues: await checks(deps.status(), deps.rev) };
         return healthCache.issues;
       }
       case "GET /api/storage":

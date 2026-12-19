@@ -1,5 +1,9 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
 
 export class UserError extends Error {}
 
@@ -130,4 +134,20 @@ export const localTime = (iso: string | Date): string => {
   const d = typeof iso === "string" ? new Date(iso) : iso;
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+
+/**
+ * A short hash of pgtr's own source (every .ts under src/), as it is on disk now. A daemon records
+ * it when it starts, so the CLI can tell one that runs code from before a pull.
+ */
+export const codeRev = (): string => {
+  const src = dirname(fileURLToPath(import.meta.url));
+  const hash = createHash("sha256");
+  for (const file of (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).sort())
+    hash
+      .update(file)
+      .update("\0")
+      .update(readFileSync(join(src, file)))
+      .update("\0");
+  return hash.digest("hex").slice(0, 12);
 };
