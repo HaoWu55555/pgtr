@@ -1,6 +1,6 @@
 {
   "name": "pgtr",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Postgres for local development with git-like branches and time travel, each database a file in an unkernel guest (Linux in WebAssembly).",
   "license": "MIT",
   "author": "Hao Wu",
