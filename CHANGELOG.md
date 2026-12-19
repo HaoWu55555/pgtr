@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-19
 
 - **Restarts after an update.** `pgtr daemon restart` puts the daemon on the code on disk (through
   launchd when the login agent runs it) and keeps every database up; `pgtr restart [<db>…]` stops
