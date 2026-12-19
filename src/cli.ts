@@ -9,8 +9,9 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { createImage, recordBaseline, setup, withGuest } from "./build.ts";
-import { agentInstalled, daemon, daemonOff, daemonOn, daemonUp, endpoints, ensureDaemon, quiesce, reloadDaemon } from "./client.ts";
+import { agentInstalled, daemon, daemonInfo, daemonOff, daemonOn, daemonRestart, daemonUp, endpoints, ensureDaemon, quiesce, reloadDaemon } from "./client.ts";
 import { runDaemon } from "./daemon.ts";
+import { type Instance, runningInstances, staleGuest } from "./guest.ts";
 import { checks, freeBytes, leftovers, sweep } from "./health.ts";
 import * as ops from "./ops.ts";
 import { dropJournal } from "./journal.ts";
@@ -31,7 +32,7 @@ import {
   requireImage,
   updateRegistry,
 } from "./store.ts";
-import { UserError, ago, confirm, fail, localTime, log, parseTime, run, runInterruptCleanups } from "./util.ts";
+import { UserError, ago, codeRev, confirm, fail, localTime, log, parseTime, run, runInterruptCleanups } from "./util.ts";
 
 const HELP = `
 pgtr — Postgres with branches and time travel, each database a file in an unkernel guest.
@@ -58,6 +59,8 @@ Databases (a name, a port, the image behind it)
   pgtr db set <name> [--image <img>] [--port N] [--cpus N] [--mem MiB] [--pg-options …] [--pitr | --no-pitr]
   pgtr db rm <name> · db back <name>                     back: serve the image it served before
   pgtr dbs [--all] [--json] · url [<db>] · up [<db>…] · down [<db>…]
+  pgtr restart [<db>…] [--stale]                         stop and start again (default: the running ones);
+                                                         --stale: those on guest code from before an update
 
 Time travel (databases added with --pitr)
   pgtr history <db|img> [--json]                         a database's covers every image it served
@@ -69,7 +72,8 @@ Time travel (databases added with --pitr)
                                                          or <a> at a moment then <a> (or <b>) now
 
 Daemon (owns the ports, starts guests on connect, stops them when idle)
-  pgtr daemon on | off | status | run [--only a,b]
+  pgtr daemon on | off | status | restart | run [--only a,b]
+                                                         restart: onto the code on disk; guests stay up
   pgtr ui                                                the browser view (http://127.0.0.1:7433, PGTR_UI_PORT)
 
 Health
@@ -123,6 +127,7 @@ const main = async () => {
       fix: { type: "boolean" },
       rows: { type: "string", multiple: true },
       "schema-only": { type: "boolean" },
+      stale: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -289,6 +294,29 @@ const main = async () => {
       return;
     }
 
+    case "restart": {
+      const named = positionals.slice(1).map((name) => requireDb(name).name);
+      if (!named.length && !(await daemonUp())) return log("the daemon isn't running — nothing to restart");
+      await ensureDaemon();
+      await daemon("/reload");
+      const running = new Map((await runningInstances()).map((i) => [i.id, i]));
+      // --stale looks across projects: an update leaves every project's guests behind.
+      let names = named.length
+        ? named
+        : Object.values(readRegistry())
+            .filter((d) => (values.stale || d.project === project) && running.has(d.name))
+            .map((d) => d.name);
+      if (values.stale) names = names.filter((name) => running.has(name) && staleGuest(running.get(name)!));
+      if (!names.length) return log(values.stale ? "every running guest is on the current code" : "nothing is running — pgtr up starts databases");
+      for (const name of names) {
+        const was = running.has(name);
+        if (was) await daemon(`/stop?id=${name}`);
+        await daemon(`/warm?id=${name}`);
+        log(`  ${name}  ${was ? "restarted" : "started"}  ${urlOf(requireDb(name))}`);
+      }
+      return;
+    }
+
     case "reindex": {
       const done = await ops.reindex(project, arg("db|image"));
       return log(
@@ -393,12 +421,13 @@ const main = async () => {
 
     case "doctor": {
       const live = (await daemonUp()) ? await endpoints() : null;
+      const rev = live ? ((await daemonInfo())?.rev ?? null) : undefined;
       if (values.fix) {
         const left = await leftovers();
         for (const item of left) log(`  cleared ${item.path}  (${item.what})`);
         await sweep(left);
       }
-      const issues = await checks(live);
+      const issues = await checks(live, rev);
       if (!issues.length)
         return log(
           `all good — ${Object.keys(readRegistry()).length} database(s), daemon ${live ? "running" : "not running"}, ${(freeBytes().free / 2 ** 30).toFixed(0)} GB free`,
@@ -423,20 +452,31 @@ const main = async () => {
           return daemonOn();
         case "off":
           return daemonOff();
+        case "restart": {
+          await daemonRestart();
+          log(`daemon restarted${agentInstalled() ? " by launchd" : ""} — running databases stayed up; their clients reconnect`);
+          const stale = (await runningInstances()).filter((i) => readRegistry()[i.id] && staleGuest(i)).map((i) => i.id);
+          if (stale.length) log(`${stale.sort().join(", ")} still run older guest code — pgtr restart --stale restarts them`);
+          return;
+        }
         case "status": {
           if (!(await daemonUp()))
             return log(
               `daemon: not running${agentInstalled() ? ` (its LaunchAgent should restart it — see ${DAEMON_LOG})` : " — pgtr up starts it, pgtr daemon on starts it at login"}`,
             );
-          log(`daemon: running${agentInstalled() ? " · starts at login" : ""} · ${STORE}\n`);
+          const info = await daemonInfo();
+          log(
+            `daemon: running${agentInstalled() ? " · starts at login" : ""} · ${STORE}${info?.rev === codeRev() ? "" : " · older code (pgtr daemon restart)"}\n`,
+          );
+          const running = await runningByName();
           for (const e of await endpoints())
             log(
-              `  ${e.name.padEnd(22)} :${String(e.port).padEnd(6)} ${e.state.padEnd(9)} ${e.project}/${e.image}${e.pitr ? " · pitr" : ""}${e.connections ? `  (${e.connections} conn)` : ""}`,
+              `  ${e.name.padEnd(22)} :${String(e.port).padEnd(6)} ${e.state.padEnd(9)} ${e.project}/${e.image}${e.pitr ? " · pitr" : ""}${e.connections ? `  (${e.connections} conn)` : ""}${olderCode(running, e.name)}`,
             );
           return;
         }
         default:
-          return fail("usage: pgtr daemon on|off|status|run");
+          return fail("usage: pgtr daemon on|off|status|restart|run");
       }
 
     default:
@@ -604,6 +644,7 @@ const COMMANDS = [
   "url",
   "up",
   "down",
+  "restart",
   "history",
   "mark",
   "restore",
@@ -624,8 +665,8 @@ _pgtr() {
   fi
   case $cmd in
     db) (( CURRENT == 3 )) && compadd -- add set back rm || compadd -- $(pgtr _complete dbs) ;;
-    daemon) compadd -- on off status run ;;
-    url|up|down|mark) compadd -- $(pgtr _complete dbs) ;;
+    daemon) compadd -- on off status restart run ;;
+    url|up|down|restart|mark) compadd -- $(pgtr _complete dbs) ;;
     history|restore|diff|reindex) compadd -- $(pgtr _complete dbs) $(pgtr _complete images) ;;
     rm|pin|unpin|run|branch|reset) compadd -- $(pgtr _complete images) $(pgtr _complete dbs) ;;
     completion) compadd -- zsh ;;
@@ -633,8 +674,16 @@ _pgtr() {
 }
 compdef _pgtr pgtr`;
 
+/** Running guests by database name, to mark the ones on older guest code. */
+const runningByName = async () => new Map((await runningInstances()).map((i) => [i.id, i]));
+const olderCode = (running: Map<string, Instance>, name: string) => {
+  const live = running.get(name);
+  return live && staleGuest(live) ? "  older code (pgtr restart --stale)" : "";
+};
+
 const cmdStatus = async () => {
   const live = (await daemonUp()) ? new Map((await endpoints()).map((e) => [e.name, e])) : null;
+  const running = await runningByName();
   log(
     live
       ? `daemon running${agentInstalled() ? ", starts at login" : ""} · http://127.0.0.1:${process.env.PGTR_UI_PORT ?? 7433}/ · ${STORE}`
@@ -646,12 +695,12 @@ const cmdStatus = async () => {
     const e = live?.get(d.name);
     const state = e && !e.listening ? "no port" : e?.lastError ? "failing" : (e?.state ?? "stopped");
     log(
-      `  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${state.padEnd(9)} ${`${d.project}/${d.image}`.padEnd(34)}${d.pitr ? " time travel" : ""}${e?.connections ? `  ${e.connections} conn` : ""}`,
+      `  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${state.padEnd(9)} ${`${d.project}/${d.image}`.padEnd(34)}${d.pitr ? " time travel" : ""}${e?.connections ? `  ${e.connections} conn` : ""}${olderCode(running, d.name)}`,
     );
   }
   if (!dbs.length) log("\nno databases yet — pgtr new <db> --port N");
   const { free } = freeBytes();
-  const issues = await checks(live ? [...live.values()] : null);
+  const issues = await checks(live ? [...live.values()] : null, live ? ((await daemonInfo())?.rev ?? null) : undefined);
   log(`\n${(free / 2 ** 30).toFixed(0)} GB free · ${issues.length ? `${issues.length} problem(s) — pgtr doctor` : "no problems"}`);
 };
 

@@ -44,6 +44,7 @@ name means the image it serves.
 | `dbs [--all] [--json]` | This project's databases (`--all`: every project). |
 | `url [<db>]` | Its connection URL, and nothing else, so `DATABASE_URL=$(pgtr url)` works. Without a name, the project's only database (it says which names to pick from when there are several). |
 | `up [<db>…]` / `down [<db>…]` | Start or stop now (default: every database of the project). A stopped database still wakes on the next connection. |
+| `restart [<db>…] [--stale]` | Stop and start again (default: the project's running databases); open connections drop. `--stale`: every running database whose guest code is from before an update (`status` marks them "older code"). |
 
 ## Time travel
 
@@ -62,6 +63,7 @@ name means the image it serves.
 | `daemon on` | Start it at login (LaunchAgent `com.pgtr.daemon`). |
 | `daemon off` | Remove the agent and stop the daemon and its databases. |
 | `daemon status` | Running or not, and every database's state. |
+| `daemon restart` | A new daemon on the code on disk now — after updating pgtr. Running databases stay up and the new daemon adopts them; clients reconnect. Through launchd when the agent is on. |
 | `daemon run [--only a,b]` | Run it in the foreground (what the agent runs). |
 
 ## Environment variables

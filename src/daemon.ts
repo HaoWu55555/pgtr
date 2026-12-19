@@ -25,7 +25,7 @@ import { retentionMs } from "./snapshots.ts";
 import { DAEMON_LOG, DAEMON_SOCK, type Db, portRetrySec, readRegistry } from "./store.ts";
 import { leftovers, sweep } from "./health.ts";
 import { startUi } from "./ui/server.ts";
-import { localTime } from "./util.ts";
+import { codeRev, localTime } from "./util.ts";
 
 type State = "stopped" | "starting" | "running" | "stopping" | "paused";
 type Waiter = { resolve: () => void; reject: (error: Error) => void };
@@ -69,8 +69,13 @@ export const backoffMs = (failures: number) => (failures < 2 ? 0 : Math.min(60_0
 
 const PAUSE_LEASE_MS = 15 * 60_000;
 
+/** What /info answers: which code this daemon runs (codeRev when it started) and its pid. */
+export type DaemonInfo = { rev: string; pid: number };
+
 export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; idleMin: number }) => {
   const IDLE_MS = idleMin * 60_000;
+  // The source as this daemon loaded it; after a pull the CLI's own codeRev() differs.
+  const info: DaemonInfo = { rev: codeRev(), pid: process.pid };
   const endpoints = new Map<string, Endpoint>();
   const listeners = new Set<(line: string) => void>();
   // The daemon writes its own log, a line at a time, so the file can be rotated under it.
@@ -409,6 +414,8 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
       switch (url.pathname) {
         case "/status":
           return { status: 200, body: status() };
+        case "/info":
+          return { status: 200, body: info };
         case "/reload":
           await reload();
           return { status: 200, body: status() };
@@ -463,6 +470,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
   const ui = await startUi(
     {
       status,
+      rev: info.rev,
       wake: async (name) => ensureRunning(await need(name), true),
       stop: async (name) => stopEndpoint(await need(name), "asked"),
       subscribe: (listener) => {

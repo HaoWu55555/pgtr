@@ -8,9 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from "nod
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { SDK, UNKERNEL_VERSION, findNode, readInstance, runningInstances } from "./guest.ts";
+import { SDK, UNKERNEL_VERSION, findNode, readInstance, runningInstances, staleGuest } from "./guest.ts";
 import { DAEMON_SOCK, OS_LAYER, PKG, RUNS, STORE, hasImage, imageNames, imagesDir, portRetrySec, projects, readMeta, readRegistry } from "./store.ts";
-import { fail, isAlive } from "./util.ts";
+import { codeRev, fail, isAlive } from "./util.ts";
 
 // --- Leftovers -----------------------------------------------------------------
 
@@ -84,9 +84,13 @@ export type Issue = { level: "error" | "warn"; title: string; fix?: string };
 
 /**
  * What's wrong right now, worst first. `endpoints` is the daemon's view (null: not running) so the
- * daemon can check itself without calling itself.
+ * daemon can check itself without calling itself. `daemonRev` is the code it runs (its /info; null:
+ * a daemon too old to say); left out, it isn't checked.
  */
-export const checks = async (endpoints: { name: string; listening?: boolean; lastError?: string | null }[] | null): Promise<Issue[]> => {
+export const checks = async (
+  endpoints: { name: string; listening?: boolean; lastError?: string | null }[] | null,
+  daemonRev?: string | null,
+): Promise<Issue[]> => {
   const issues: Issue[] = [];
   if (!existsSync(OS_LAYER)) issues.push({ level: "error", title: `no OS layer at ${OS_LAYER}`, fix: "pgtr setup" });
   const pkg = join(PKG, "node_modules", "unkernel", "package.json");
@@ -105,6 +109,16 @@ export const checks = async (endpoints: { name: string; listening?: boolean; las
       level: "warn",
       title: "the daemon isn't running — databases won't answer",
       fix: existsSync(DAEMON_SOCK) ? "pgtr daemon on (a stale socket is left)" : "pgtr up",
+    });
+  if (endpoints && daemonRev !== undefined && daemonRev !== codeRev())
+    issues.push({ level: "warn", title: "the daemon runs pgtr code from before an update", fix: "pgtr daemon restart" });
+  const registered = new Set(registry.map((db) => db.name));
+  const stale = (await runningInstances()).filter((i) => registered.has(i.id) && staleGuest(i)).map((i) => i.id);
+  if (stale.length)
+    issues.push({
+      level: "warn",
+      title: `${stale.sort().join(", ")} run${stale.length === 1 ? "s" : ""} guest code from before an update (it changes at the next start)`,
+      fix: "pgtr restart --stale",
     });
   for (const db of registry) {
     if (!hasImage(db.project, db.image))

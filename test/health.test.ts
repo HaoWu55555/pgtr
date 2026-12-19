@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, test } from "node:test";
@@ -12,6 +13,8 @@ process.env.PGTR_HOME = home;
 const store = await import("../src/store.ts");
 const health = await import("../src/health.ts");
 const journal = await import("../src/journal.ts");
+const { codeRev } = await import("../src/util.ts");
+const { GUEST_REV } = await import("../src/guest.ts");
 const { backoffMs } = await import("../src/daemon.ts");
 
 const imgDir = join(home, "projects", "p", "images");
@@ -84,6 +87,46 @@ describe("checks", () => {
     assert.ok(list.includes("error: a can't listen on :5556 — something else has it"));
     assert.ok(list.includes("error: a failed to start: boom"));
     assert.ok((await titles([])).includes("warn: the daemon doesn't know a yet"));
+  });
+  test("a daemon on older code: checked only when its rev is given", async () => {
+    await store.writeRegistry({});
+    const outdated = "warn: the daemon runs pgtr code from before an update";
+    const list = async (rev?: string | null) => (await health.checks([], rev)).map((i) => `${i.level}: ${i.title}`);
+    assert.ok(!(await list()).includes(outdated), "not asked");
+    assert.ok(!(await list(codeRev())).includes(outdated), "the code on disk");
+    assert.ok((await list("000000000000")).includes(outdated), "other code");
+    assert.ok((await list(null)).includes(outdated), "too old to say");
+  });
+  test("guests on older guest code are named, with the fix", async () => {
+    image("main");
+    image("other");
+    await store.writeRegistry({
+      old: { name: "old", project: "p", port: 5557, internal: 1, image: "main", pitr: false },
+      cur: { name: "cur", project: "p", port: 5558, internal: 2, image: "other", pitr: false },
+    });
+    // readInstance trusts a live pid whose command line carries the run folder as its /ctl mount.
+    const fake = (id: string, rev?: string) => {
+      const dir = join(home, "run", id);
+      mkdirSync(dir, { recursive: true });
+      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", `${dir}:/ctl`], { stdio: "ignore" });
+      sleepers.push(child);
+      writeFileSync(
+        join(dir, "instance.json"),
+        JSON.stringify({ id, project: "p", image: "x", port: 1, pid: child.pid, pitr: false, user: "u", db: "d", ...(rev ? { rev } : {}) }),
+      );
+    };
+    const sleepers: ChildProcess[] = [];
+    try {
+      fake("old");
+      fake("cur", GUEST_REV);
+      const issues = await health.checks([{ name: "old" }, { name: "cur" }]);
+      const stale = issues.filter((i) => i.title.includes("guest code from before an update"));
+      assert.equal(stale.length, 1);
+      assert.equal(stale[0]!.title, "old runs guest code from before an update (it changes at the next start)");
+      assert.equal(stale[0]!.fix, "pgtr restart --stale");
+    } finally {
+      for (const child of sleepers) child.kill();
+    }
   });
 });
 

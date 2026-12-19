@@ -22,7 +22,8 @@ const freePort = () =>
     });
   });
 
-const { daemon, daemonUp } = await import("../src/client.ts");
+const { daemon, daemonInfo, daemonRestart, daemonUp } = await import("../src/client.ts");
+const { codeRev } = await import("../src/util.ts");
 type Status = { name: string; state: string }[];
 const status = async () => (await daemon("/status", "GET")) as Status;
 const stateOf = async (name: string) => (await status()).find((e) => e.name === name)?.state;
@@ -166,6 +167,10 @@ describe("daemon", () => {
     }
   });
 
+  test("/info says which code it runs", async () => {
+    assert.deepEqual(await daemonInfo(), { rev: codeRev(), pid: child.pid });
+  });
+
   test("unknown routes and databases are errors", async () => {
     await assert.rejects(daemon("/nope"), /unknown \/nope/);
     await assert.rejects(daemon("/pause?id=zzz"), /no database 'zzz'/);
@@ -177,5 +182,23 @@ describe("daemon", () => {
     const code = await new Promise<number | null>((resolve) => child.once("exit", resolve));
     assert.equal(code, 0);
     assert.ok(!existsSync(DAEMON_SOCK));
+  });
+});
+
+describe("daemon restart", () => {
+  after(async () => {
+    if (await daemonUp()) await daemon("/shutdown?guests=stop").catch(() => {});
+  });
+
+  test("starts one when none runs, and replaces a running one", async () => {
+    // Not the login agent's store, so this goes through the socket, never launchd.
+    process.env.PGTR_UI_PORT = String(ports[2]);
+    await daemonRestart();
+    const first = await daemonInfo();
+    assert.ok(first, "a daemon came up");
+    await daemonRestart();
+    const second = await daemonInfo();
+    assert.ok(second && second.pid !== first.pid, "a new daemon, not the same one");
+    assert.equal(second.rev, codeRev());
   });
 });
