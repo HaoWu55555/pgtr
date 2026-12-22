@@ -23,7 +23,7 @@ fails a pull request whose code isn't formatted.
 npm test                  # ~15 s, no guests
 npm run typecheck
 npm run format:check      # npm run format fixes it
-npm run test:guests       # ~3 min, real guests
+npm run test:guests       # ~5 min, real guests
 npm run test:guests:vm    # the same on the native VM backend
 ```
 
@@ -39,14 +39,14 @@ needs the OS layer (`~/.pgtr/os/pg18.ext4`, or `PGTR_TEST_OS`) and never touches
 daemon. Run it after changing `guest.ts`, `host.ts`, `daemon.ts`, `pitr.ts` or `build.ts`, and
 `test:guests:vm` after changing `vm.ts` or `vm-init.sh` too. That one uses vm-tr from `~/.pgtr/vm` (a copy) or
 `PGTR_VM_TR`, a folder laid out as vm-tr's releases, to try a build of it. `PGTR_BACKEND=vm` picks the backend
-for any scratch store. Run the two suites one after the other: they pick internal ports from the same range.
+for any scratch store. The two suites can run at the same time.
 
 ## Trying a change by hand
 
 Use a scratch store so your own databases are never touched:
 
 ```bash
-export PGTR_HOME=/tmp/pgtr-try PGTR_UI_PORT=17433
+export PGTR_HOME=/tmp/pgtr-try PGTR_UI_PORT=17433 PGTR_INTERNAL_PORT=38000
 mkdir -p $PGTR_HOME/os && cp -c ~/.pgtr/os/pg18.ext4 $PGTR_HOME/os/ && ln -s ~/.pgtr/pkg $PGTR_HOME/pkg
 ./src/cli.ts new try --port 15432
 ```

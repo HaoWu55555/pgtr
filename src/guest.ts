@@ -35,7 +35,7 @@ import {
   writeWalStat,
 } from "./store.ts";
 import { VM_REV, ensureVm, vmBoot } from "./vm.ts";
-import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts";
+import { UserError, capture, fail, haltIfInterrupted, isAlive, log, run, waitFor } from "./util.ts";
 
 export const PINNED_UNKERNEL = "0.3.0-261207-8a09fc1";
 /** PGTR_UNKERNEL_VERSION is for trying other versions in a scratch store (bench/pg.ts does). */
@@ -236,12 +236,12 @@ const PITR_OPTIONS = `-c wal_level=replica -c archive_mode=on -c "archive_comman
 /**
  * /ctl/wal-mount names where the one --disk (/dev/wdb: the OS layer is wda) goes: /walarchive for a
  * PITR database's own archive, /walsrc for the archive a restore replays. A blank disk is formatted.
+ * /ctl starts empty but for what launch wrote; a stop file already there asks for a stop during the boot, and counts.
  * At a PITR stop, the guest records the snapshot's first WAL segment and what the archive holds.
  */
 const GUEST_SH = `
 export PATH="$PATH:/sbin:/usr/sbin:${PG_BIN}"
 sudo mkdir -p /run/postgresql && sudo chown postgres:postgres /run/postgresql
-rm -f /ctl/stop /ctl/redo /ctl/walstat /ctl/clean-stop
 if [ -f /ctl/wal-mount ]; then
   W=$(cat /ctl/wal-mount)
   # Format only a blank disk: blkid -p exits 2 when it finds no signature; any other failure stops here.
@@ -401,6 +401,7 @@ const ensureBaseline = async (spec: StartSpec) => {
 
 /** Spawns the guest and records it; it counts as running from here. The caller holds the start lock. */
 const launch = async (spec: StartSpec): Promise<Instance> => {
+  await haltIfInterrupted();
   if (!existsSync(OS_LAYER)) throw new Error(`no OS layer at ${OS_LAYER} — run pgtr setup`);
   if (await portTaken(spec.port)) throw new Error(`something already listens on :${spec.port}`);
   const backend = spec.backend ?? defaultBackend();

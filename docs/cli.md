@@ -78,6 +78,7 @@ so), `image:<name>` means the image: `pgtr branch old --from image:app-dev`.
 | `PGTR_RESTORE_UNUSED` | `1d` | When a restore nobody served becomes a `gc` candidate. |
 | `PGTR_MIN_FREE_GB` | `5` | Below this much free space, branching, restoring and building stop. |
 | `PGTR_UI_PORT` | `7433` | The browser view's port. |
+| `PGTR_INTERNAL_PORT` | `39000` | The first of the 1000 ports the daemon reaches its guests on. Give a second store used at the same time its own. |
 | `PGTR_PORT_RETRY_SEC` | `30` | How often the daemon tries again for a database whose port something else holds. |
 | `PGTR_NODE` | found | The Node (≥ 24) that runs the guests. `UNKERNEL_NODE` works too. |
 | `HTTPS_PROXY` | — | Used for `setup`'s downloads, on the Mac and inside the guest. |
