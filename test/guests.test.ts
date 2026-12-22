@@ -214,6 +214,33 @@ describe("real guests", {
     assert.doesNotMatch(doctor, /✗/);
   });
 
+  test("the README's undo on what pgtr new made: mark, restore, back, and after a crash", { timeout: 300_000 }, async () => {
+    const { pgQuery, readInstance } = await import("../src/guest.ts");
+    const db = (JSON.parse(await pgtr("dbs", "--json")) as { name: string; port: number }[]).find((d) => d.name === "quick")!;
+    const sql = <T>(s: string) => pgQuery<T>(db.port, "dev", "devdb", s, 60);
+    const rows = async () => (await sql<{ n: number }>("select count(*)::int n from t"))[0]!.n;
+    await sql("create table t (id int)");
+    await sql("insert into t select generate_series(1, 3)");
+    await pgtr("mark", "quick", "before migrate");
+    await sql("delete from t");
+    // The database and its image are both called quick.
+    await pgtr("restore", "quick", "--to-mark", "before migrate", "--as", "undone", "--checkout");
+    assert.equal(await rows(), 3);
+    assert.match(await pgtr("branch", "quick-copy", "--from", "quick"), /'quick-copy' ← 'undone'/);
+    await pgtr("db", "back", "quick");
+    assert.equal(await rows(), 0);
+
+    await sql("insert into t select generate_series(1, 7)");
+    const { pid } = (await readInstance("quick"))!;
+    process.kill(pid, "SIGKILL");
+    for (let i = 0; i < 50 && (await readInstance("quick")); i++) await sleep(100);
+    // No clean stop, so no snapshot has the 7 rows: the mark starts the database to cover them.
+    assert.match(await pgtr("mark", "quick", "after crash"), /restore point/);
+    await sql("delete from t");
+    await pgtr("restore", "quick", "--to-mark", "after crash", "--as", "undone-2", "--checkout");
+    assert.equal(await rows(), 7);
+  });
+
   test("images from a dump file and from a URL, with no Postgres tools on the Mac", { timeout: 300_000 }, async () => {
     const { guestExec, pgQuery } = await import("../src/guest.ts");
     const { withGuest } = await import("../src/build.ts");

@@ -17,7 +17,7 @@ import { type Issue, checks } from "../health.ts";
 import { history } from "../pitr.ts";
 import { retentionMs, snapshots } from "../snapshots.ts";
 import { readJournal } from "../journal.ts";
-import { DAEMON_LOG, STORE, checkName, hasImage, imageNames, projects, readRegistry, readWalStat, walDisk } from "../store.ts";
+import { DAEMON_LOG, IMAGE_REF, STORE, checkName, hasImage, imageNames, projects, readRegistry, readWalStat, walDisk } from "../store.ts";
 import { UserError } from "../util.ts";
 
 export type UiDeps = {
@@ -45,6 +45,9 @@ const str = (value: unknown, what: string): string => {
   return value;
 };
 const project = (value: unknown) => checkName("project", str(value, "project"));
+
+/** The page names images, so one that shares its name with a database still means the image. */
+const pageImage = (p: string, name: string) => (hasImage(p, name) ? `${IMAGE_REF}${name}` : name);
 
 const MAX_BODY = 65_536;
 
@@ -116,7 +119,7 @@ export const createUi = (deps: UiDeps, port: number) => {
         return ops.listImages(project(query.get("project")));
       case "GET /api/history": {
         const p = project(query.get("project"));
-        const { image } = ops.imageOf(p, str(query.get("image"), "image"));
+        const { image } = ops.imageOf(p, pageImage(p, str(query.get("image"), "image")));
         return { image, ...(await history(p, image)), wal: readWalStat(p, image), retentionDays: retentionMs() / 86_400_000 };
       }
       case "GET /api/dbhistory":
@@ -153,8 +156,10 @@ export const createUi = (deps: UiDeps, port: number) => {
       case "POST /api/db/stop":
         await deps.stop(str(body.name, "name"));
         return { ok: true };
-      case "POST /api/branch":
-        return ops.branchImage(project(body.project), str(body.from, "from"), str(body.name, "name"));
+      case "POST /api/branch": {
+        const p = project(body.project);
+        return ops.branchImage(p, pageImage(p, str(body.from, "from")), str(body.name, "name"));
+      }
       case "POST /api/checkout": {
         const db = await ops.setDb(str(body.db, "db"), { image: str(body.image, "image") }, typeof body.why === "string" ? body.why : "serve");
         return { db: db.name, image: db.image };
@@ -170,7 +175,7 @@ export const createUi = (deps: UiDeps, port: number) => {
       }
       case "POST /api/reset": {
         const p = project(body.project);
-        const plan = ops.resetPlan(p, str(body.image, "image"));
+        const plan = ops.resetPlan(p, pageImage(p, str(body.image, "image")));
         await ops.resetImage(p, plan);
         return { image: plan.image, parent: plan.parent };
       }

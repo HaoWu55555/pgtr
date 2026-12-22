@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -157,6 +158,18 @@ describe("cli", () => {
     assert.match((await pgtr("new", "t-dev", "--port", "26001")).err, /'t-dev' already exists/);
     assert.match((await pgtr("new", "work", "--port", "26001")).err, /image 'work' already exists/);
     assert.match((await pgtr("new", "y", "--port", "99999")).err, /--port takes a port number/);
+  });
+  test("new checks its port before making anything", async () => {
+    assert.match((await pgtr("new", "z", "--from", "base", "--port", "25998")).err, /:25998 is already t-dev's port/);
+    const holder = net.createServer();
+    await new Promise<void>((r) => holder.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = holder.address() as net.AddressInfo;
+      assert.match((await pgtr("new", "z", "--from", "base", "--port", String(port))).err, /something else listens on/);
+    } finally {
+      await new Promise((r) => holder.close(r));
+    }
+    assert.ok(!existsSync(join(images, "z.img")), "no image is left to block the next try");
   });
   test("completion for zsh, and the names it asks for", async () => {
     assert.match((await pgtr("completion", "zsh")).out, /compdef _pgtr pgtr/);

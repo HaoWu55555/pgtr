@@ -20,6 +20,7 @@ import { history } from "./pitr.ts";
 import {
   type Db,
   DAEMON_LOG,
+  IMAGE_REF,
   STORE,
   checkName,
   checkNewName,
@@ -44,6 +45,7 @@ Start here
   pgtr status                                            the daemon, every database, disk, problems
 
 Images (per project: --project, PGTR_PROJECT, or pgtr.json)
+  <img|db>: a database's name means the image it serves; image:<name> always means the image
   pgtr image create <name> [--user U --db D]             an empty cluster (default user/db postgres)
                     [--from <img>] [--dump <file> | --url <postgres://…>] [--run "<cmd>"] [--force]
   pgtr image baseline <img>                              let copies start time travel without an extra boot
@@ -374,6 +376,8 @@ const main = async () => {
       if (!Number.isInteger(port) || port < 1 || port > 65535) fail("--port takes a port number");
       if (readRegistry()[name]) fail(`database '${name}' already exists — pgtr status lists them`);
       if (hasImage(project, name)) fail(`image '${name}' already exists — pick another name, or pgtr db add ${name} --port ${port} --image ${name}`);
+      // Before the import, which can take many minutes; addDb checks again under the registry lock.
+      await ops.requireFreePort(port);
       let parent = values.from;
       if (!parent) {
         // A base kept beside it, so `reset` has something to go back to.
@@ -389,7 +393,7 @@ const main = async () => {
           quiesce: q,
         });
       }
-      await ops.branchImage(project, parent, name);
+      await ops.branchImage(project, values.from ?? `${IMAGE_REF}${parent}`, name);
       const added = await ops.addDb({ name, project, port, image: name, pitr: !values["no-pitr"] });
       await daemon(`/warm?id=${name}`);
       log(`\n✓ ${name} is running${added.pitr ? " with time travel" : ""}: ${urlOf(added)}`);

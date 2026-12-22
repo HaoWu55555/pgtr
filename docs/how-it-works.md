@@ -72,7 +72,9 @@ none, it stops the guest.
 It's controlled over HTTP on a unix socket (`~/.pgtr/daemon.sock`): the CLI asks it to reload the
 registry, pause and resume a database around a copy, warm or stop one. Pauses are counted (the last
 release lets connections through) and lapse after 15 minutes in case the process that asked died.
-A restarted daemon adopts the guests that are still running. It also serves the
+A restarted daemon adopts the guests that are still running. A guest that dies on its own leaves its
+database stopped, and the next connection starts it again. Starting one takes a lock on its image, so
+two guests never write the same disk. It also serves the
 [browser view](browser-view.md).
 
 ## Time travel

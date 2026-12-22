@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
 import { takeSnapshot, snapshots } from "./snapshots.ts";
-import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, writeMeta, writeWalStat } from "./store.ts";
+import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, withStartLock, writeMeta, writeWalStat } from "./store.ts";
 import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts";
 
 export const PINNED_UNKERNEL = "0.3.0-261207-8a09fc1";
@@ -334,6 +334,22 @@ export type StartSpec = {
 export const startInstance = async (spec: StartSpec): Promise<Instance> => {
   const running = await readInstance(spec.id);
   if (running) return running;
+  if (!existsSync(imagePath(spec.project, spec.image))) throw new Error(`no image '${spec.image}' in project '${spec.project}'`);
+  const instance = await withStartLock(spec.project, spec.image, async () => {
+    await requireUnused(spec);
+    await ensureBaseline(spec);
+    return launch(spec);
+  });
+  return untilReady(spec, instance);
+};
+
+const requireUnused = async (spec: StartSpec) => {
+  const user = await instanceUsing(spec.project, spec.image);
+  if (user) throw new Error(`image '${spec.image}' is running as ${user.id} on :${user.port}`);
+};
+
+/** A PITR database's first snapshot. The caller holds the image's start lock. */
+const ensureBaseline = async (spec: StartSpec) => {
   // Recovery needs a base whose last run had WAL for it (a fast-load build runs with wal_level=minimal),
   // so a PITR database's first snapshot comes from one clean run with archiving on — unless the image
   // is still as such a run left it (inherited from what it was copied from), when it is the baseline.
@@ -341,13 +357,15 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
     const redo = readMeta(spec.project, spec.image).baselineRedo;
     if (redo) await takeSnapshot(spec.project, spec.image, "inherited baseline", redo);
     else {
-      await startInstance({ ...spec, baseline: true, quiet: true });
+      const first = { ...spec, baseline: true, quiet: true };
+      await untilReady(first, await launch(first));
       await stopInstance(spec.id, { quiet: true, reason: "first start" });
     }
   }
-  const user = await instanceUsing(spec.project, spec.image);
-  if (user) throw new Error(`image '${spec.image}' is running as ${user.id} on :${user.port}`);
-  if (!existsSync(imagePath(spec.project, spec.image))) throw new Error(`no image '${spec.image}' in project '${spec.project}'`);
+};
+
+/** Spawns the guest and records it; it counts as running from here. The caller holds the start lock. */
+const launch = async (spec: StartSpec): Promise<Instance> => {
   if (!existsSync(OS_LAYER)) throw new Error(`no OS layer at ${OS_LAYER} — run pgtr setup`);
   if (await portTaken(spec.port)) throw new Error(`something already listens on :${spec.port}`);
   await ensureUnkernel();
@@ -403,7 +421,12 @@ export const startInstance = async (spec: StartSpec): Promise<Instance> => {
     rev: GUEST_REV,
   };
   await writeFile(join(ctl, "instance.json"), `${JSON.stringify(instance)}\n`);
+  return instance;
+};
 
+const untilReady = async (spec: StartSpec, instance: Instance): Promise<Instance> => {
+  const ctl = instanceDir(spec.id);
+  const meta = readMeta(spec.project, spec.image);
   // A guest that dies at launch fails now, not after the timeout. Archive recovery can take minutes.
   const ready = () => pgReady(spec.port, meta.user, meta.db);
   await waitFor(async () => !isAlive(instance.pid) || (await ready()), spec.recovery ? 900 : 90);

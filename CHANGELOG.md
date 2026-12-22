@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **A database's name always means the database.** `pgtr new` names the image after the database, and
+  commands took the image: `restore --to-mark` refused, and after a switch `branch`, `reset`, `diff`
+  and `restore` worked on the old image. `image:<name>` names the image when both exist.
+- **A crashed guest is noticed**, and the next connection (or `pgtr up`) starts it again, instead of
+  the database staying "running" and dropping every connection.
+- **An image is never open in two guests**, also when two databases serving it wake at once.
+- **A mark after an unclean stop is exact**: it starts the database rather than pointing at the last
+  clean stop's snapshot.
+- **`pgtr new` checks its port first**, not after the import.
+
 ## 0.3.0 — 2026-12-19
 
 - **Restarts after an update.** `pgtr daemon restart` puts the daemon on the code on disk (through

@@ -100,6 +100,15 @@ export const imageNames = (project: string): string[] =>
         .sort()
     : [];
 
+/** `image:<name>` always means the image, also when a database of that name serves another one. */
+export const IMAGE_REF = "image:";
+
+/** How to name an image in a command: with `image:` when its bare name means a database serving another. */
+export const imageRef = (project: string, name: string): string => {
+  const db = readRegistry()[name];
+  return db && db.project === project && db.image !== name ? `${IMAGE_REF}${name}` : name;
+};
+
 export const hasImage = (project: string, name: string) => existsSync(imagePath(project, name));
 
 export const requireImage = (project: string, name: string): string => {
@@ -299,6 +308,22 @@ export const acquireLock = async (lock: string, waitSec = 0): Promise<number | n
     }
     if (Date.now() >= deadline) return held.pid;
     await sleep(50);
+  }
+};
+
+/**
+ * Runs `fn` as the only one starting a guest on this image. Two guests writing one disk would corrupt
+ * it, and a guest shows up as running only once it's spawned, so checking alone leaves a gap. The
+ * wait covers a first start's baseline run.
+ */
+export const withStartLock = async <T>(project: string, image: string, fn: () => Promise<T>): Promise<T> => {
+  const lock = `${imagePath(project, image)}.starting`;
+  const holder = await acquireLock(lock, 240);
+  if (holder !== null) throw new UserError(`image '${image}' is being started by process ${holder} — ${lock} (delete it if that process is gone)`);
+  try {
+    return await fn();
+  } finally {
+    await rm(lock, { force: true });
   }
 };
 
