@@ -236,7 +236,7 @@ views.dbs = async () => {
         <div class="meta">
           <code>:${d.port}</code> · <span class="clip" title="${esc(d.project)}/${esc(d.image)}">${esc(d.project)}/<b>${esc(d.image)}</b></span>
           ${d.connections ? ` · ${d.connections} connection${d.connections > 1 ? "s" : ""}` : ""}
-          <br>${d.pitr ? '<span class="tag tt">time travel</span>' : ""}${d.cpus ? `<span class="tag">${d.cpus} CPUs</span>` : ""}${d.mem ? `<span class="tag">${d.mem} MiB</span>` : ""}
+          <br>${d.pitr ? '<span class="tag tt">time travel</span>' : ""}${d.cpus ? `<span class="tag">${d.cpus} CPUs</span>` : ""}${d.mem ? `<span class="tag">${d.mem} MiB</span>` : ""}${d.backend === "vm" ? `<span class="tag">native VM</span>` : ""}
         </div>
         ${d.back && d.lastServe && Date.now() - Date.parse(d.lastServe.at) < 86400e3 ? `<div class="meta">Switched to <b>${esc(d.image)}</b> ${esc(ago(d.lastServe.at))} <button data-back="${esc(d.name)}">Switch back to ${esc(d.back)}</button></div>` : ""}
         <div class="actions">

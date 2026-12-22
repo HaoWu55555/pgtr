@@ -163,6 +163,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
         cpus: db.cpus,
         mem: db.mem,
         pgOptions: db.pgOptions,
+        backend: db.backend,
         pitr: db.pitr,
         quiet: true,
       }).then(
@@ -265,13 +266,15 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
     });
 
   /** What changes the guest itself: a running one is stopped so the next connection boots the new setup. */
-  const guestKey = (db: Db) => JSON.stringify([db.project, db.image, db.internal, db.cpus, db.mem, db.pgOptions, db.pitr]);
+  const guestKey = (db: Db) => JSON.stringify([db.project, db.image, db.internal, db.cpus, db.mem, db.pgOptions, db.pitr, db.backend]);
 
   const adoptable = (live: Instance, db: Db) =>
     live.port === db.internal &&
     live.image === db.image &&
     live.project === db.project &&
     live.pitr === db.pitr &&
+    // Without a backend of its own, a guest from before the default changed keeps running (staleGuest says so).
+    (!db.backend || db.backend === (live.backend ?? "unkernel")) &&
     (live.cpus ?? null) === (db.cpus ?? null) &&
     (live.mem ?? null) === (db.mem ?? null) &&
     (live.pgOptions ?? "") === (db.pgOptions ?? "");

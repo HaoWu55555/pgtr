@@ -24,6 +24,7 @@ npm test                  # ~15 s, no guests
 npm run typecheck
 npm run format:check      # npm run format fixes it
 npm run test:guests       # ~3 min, real guests
+npm run test:guests:vm    # the same on the native VM backend
 ```
 
 `npm test` covers the store, snapshots, journal and actions against a throwaway store of tiny APFS
@@ -35,7 +36,10 @@ Node 24 and 26 for every pull request and every push to `main`.
 wake on connect, marks, restores by time and mark across a switch, going back, branching while
 connected, idle stop, a daemon restart adopting its guest, Ctrl-C during `run`, and clean-up. It
 needs the OS layer (`~/.pgtr/os/pg18.ext4`, or `PGTR_TEST_OS`) and never touches your real store or
-daemon. Run it after changing `guest.ts`, `host.ts`, `daemon.ts`, `pitr.ts` or `build.ts`.
+daemon. Run it after changing `guest.ts`, `host.ts`, `daemon.ts`, `pitr.ts` or `build.ts`, and
+`test:guests:vm` after changing `vm.ts` or `vm-init.sh` too. That one uses vm-tr from `~/.pgtr/vm` (a copy) or
+`PGTR_VM_TR`, a folder laid out as vm-tr's releases, to try a build of it. `PGTR_BACKEND=vm` picks the backend
+for any scratch store. Run the two suites one after the other: they pick internal ports from the same range.
 
 ## Trying a change by hand
 
@@ -82,6 +86,7 @@ Close heavy apps first: the numbers are only comparable from the same machine in
 | `src/store.ts` | paths, image lineage, the registry |
 | `src/guest.ts` | finding Node, boot arguments, starting and stopping guests, the PITR settings |
 | `src/host.ts` | a guest's own process: boots unkernel through its SDK, relays the forwarded port |
+| `src/vm.ts`, `src/vm-init.sh` | the native VM backend: installing and starting vm-tr; what its initrd runs in the guest |
 | `src/build.ts` | the OS layer, `image create`, throwaway guests |
 | `src/snapshots.ts` | snapshots and pruning |
 | `src/pitr.ts` | `history`, `restore` |

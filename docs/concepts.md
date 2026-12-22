@@ -45,7 +45,8 @@ it served when.
 
 Options per database: `--cpus` and `--mem` for its guest (unkernel's defaults are one CPU and 2 GB;
 more CPUs let Postgres run heavy queries in parallel), and `--pg-options "-c work_mem=64MB …"` for
-Postgres settings that apply to that database's runs only.
+Postgres settings that apply to that database's runs only. `--backend vm` runs it on a native VM instead
+of unkernel (see [How it works](how-it-works.md#the-native-vm-backend)).
 
 ## Projects
 
@@ -69,6 +70,6 @@ A database's state is one of `stopped`, `starting`, `running`, `stopping`, `paus
 
 ## Guests
 
-Every running database is its own Linux guest: an unkernel process booting the shared, read-only
+Every running database is its own Linux guest: an unkernel process (or a native VM) booting the shared, read-only
 OS layer (Debian + PostgreSQL 18) with the image as its data disk. Guests share nothing but that
 read-only file, and each can use a different number of CPUs. See [How it works](how-it-works.md).

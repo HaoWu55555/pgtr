@@ -9,8 +9,38 @@ import { copyFile } from "node:fs/promises";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { type ExecResult, NODE_ENV, PG_BIN, bootArgs, ensureUnkernel, forGuest, freePort, guestExec, pgQuery, startInstance, stopInstance } from "./guest.ts";
-import { OS_LAYER, RUNS, clearHistory, cloneFile, copyImage, hasImage, imagePath, imagesDir, readMeta, removeImage, writeMeta } from "./store.ts";
+import {
+  type ExecResult,
+  NODE_ENV,
+  PG_BIN,
+  bootArgs,
+  ensureBackend,
+  ensureUnkernel,
+  forGuest,
+  freePort,
+  guestExec,
+  pgQuery,
+  startInstance,
+  stopInstance,
+} from "./guest.ts";
+import {
+  type Backend,
+  OS_LAYER,
+  RUNS,
+  clearHistory,
+  cloneFile,
+  copyImage,
+  defaultBackend,
+  hasImage,
+  imagePath,
+  imagesDir,
+  readMeta,
+  removeImage,
+  setDefaultBackend,
+  usesVm,
+  writeMeta,
+} from "./store.ts";
+import { VM_DIR, ensureVm, vmBuilt } from "./vm.ts";
 import { requireSpace } from "./health.ts";
 import { snapshots } from "./snapshots.ts";
 import { capture, fail, log, onInterrupt, run, shellQuote as sq } from "./util.ts";
@@ -45,7 +75,7 @@ const guestProxy = (): string | null => {
 };
 
 /** Boots, runs `script` in the guest, powers off. A failure throws with the script's output. */
-const runInGuest = async (data: string, script: string, title: string, boot: { distro?: string; disks?: string[] } = {}) => {
+const runInGuest = async (data: string, script: string, title: string, boot: { distro?: string; disks?: string[]; backend?: Backend } = {}) => {
   const ctl = join(RUNS, `oneshot-${process.pid}`);
   await rm(ctl, { recursive: true, force: true });
   await mkdir(ctl, { recursive: true });
@@ -90,9 +120,21 @@ echo "OS layer: $(sudo du -sh /mnt/os | cut -f1)"
 sudo umount /mnt/os && sync
 `;
 
-export const setup = async ({ rebuild = false, packages = [] as string[] } = {}) => {
+/** The OS layer (built in unkernel, whatever runs the guests), the native VM's parts if used, and the default backend. */
+export const setup = async ({ rebuild = false, packages = [] as string[], backend = undefined as Backend | undefined } = {}) => {
   await ensureUnkernel();
-  if (existsSync(OS_LAYER) && !rebuild) return log(`OS layer present: ${OS_LAYER}  (--rebuild to make it again)`);
+  if (existsSync(OS_LAYER) && !rebuild) log(`OS layer present: ${OS_LAYER}  (--rebuild to make it again)`);
+  else await buildOsLayer(packages);
+  if (backend === "vm" || usesVm()) {
+    if (vmBuilt()) log(`native VM backend present: ${VM_DIR}`);
+    else await ensureVm();
+  }
+  if (!backend) return;
+  await setDefaultBackend(backend);
+  log(`✓ databases run on ${backend === "vm" ? "the native VM" : "unkernel"} from their next start, unless they have a --backend of their own`);
+};
+
+const buildOsLayer = async (packages: string[]) => {
   await mkdir(dirname(OS_LAYER), { recursive: true });
   await mkdir(RUNS, { recursive: true });
   const tmp = `${OS_LAYER}.tmp`;
@@ -184,6 +226,8 @@ export type CreateOptions = {
   dump?: string;
   url?: string;
   run?: string;
+  /** What runs the guests that build it; missing: the store's default. */
+  backend?: Backend;
   /** Runs `fn` while no guest has these images open (the daemon pauses their databases). */
   quiesce: (images: string[], fn: () => Promise<void>) => Promise<void>;
 };
@@ -198,7 +242,7 @@ export const withGuest = async <T>(
   image: string,
   id: string,
   fn: (url: string, port: number, exec: (script: string) => Promise<ExecResult>) => Promise<T>,
-  tuning: { bulk?: boolean } = {},
+  tuning: { bulk?: boolean; backend?: Backend } = {},
 ): Promise<T> => {
   const port = await freePort();
   const meta = readMeta(project, image);
@@ -212,6 +256,7 @@ export const withGuest = async <T>(
       port,
       quiet: true,
       pitr,
+      backend: tuning.backend,
       ...(tuning.bulk ? { cpus: BUILD_CPUS, mem: BUILD_MEM, pgOptions: BUILD_PG_OPTIONS } : {}),
     });
     const exec = (script: string) => guestExec(id, script);
@@ -232,6 +277,7 @@ export const createImage = async (o: CreateOptions) => {
   if (o.run && !o.from && !o.dump && !o.url) fail("--run needs --from <image> (or --dump/--url)");
   if (o.dump && !existsSync(o.dump)) fail(`no such dump: ${o.dump}`);
   requireSpace("building an image");
+  await ensureBackend(o.backend ?? defaultBackend());
 
   const id = `build-${o.project}-${o.name}`;
   const build = async (tmp: string) => {
@@ -242,9 +288,9 @@ export const createImage = async (o: CreateOptions) => {
       log(`\nInitialising an empty cluster (user ${o.user}, database ${o.db}):`);
       const data = imagePath(o.project, tmp);
       // The first boot creates the 4 GiB data disk; the kernel grows it to the file's size on the next mount.
-      await runInGuest(data, "true\n", "creating the data disk");
+      await runInGuest(data, "true\n", "creating the data disk", { backend: o.backend });
       await run(["truncate", "-s", DATA_DISK, data]);
-      await runInGuest(data, EMPTY_SH(o.user, o.db), "initdb");
+      await runInGuest(data, EMPTY_SH(o.user, o.db), "initdb", { backend: o.backend });
       await writeMeta(o.project, tmp, { parent: null, parentBuilt: null, createdAt: new Date().toISOString(), via: "create", user: o.user, db: o.db });
     }
     if (!o.dump && !o.url && !o.run) return;
@@ -293,7 +339,7 @@ export const createImage = async (o: CreateOptions) => {
         // autovacuum is off for the load, so the planner has no statistics yet.
         if (o.dump || o.url) await pgQuery(port, meta0.user, meta0.db, "vacuum analyze", 60);
       },
-      { bulk: true },
+      { bulk: true, backend: o.backend },
     );
     const meta = readMeta(o.project, tmp);
     await writeMeta(o.project, tmp, {
@@ -304,7 +350,7 @@ export const createImage = async (o: CreateOptions) => {
       via: "create",
       source: o.dump ? basename(o.dump) : o.url ? "a pg_dump of a URL" : (o.from ?? null),
     });
-    await recordBaseline(o.project, tmp, id);
+    await recordBaseline(o.project, tmp, id, o.backend);
   };
   await atomically(o, build);
   log(`\n✓ image '${o.name}' in project '${o.project}'`);
@@ -314,10 +360,10 @@ export const createImage = async (o: CreateOptions) => {
  * One clean run with archiving on, so the image's copies start time travel without a baseline boot of
  * their own (see ImageMeta.baselineRedo). The run's own archive is dropped unless the image had history.
  */
-export const recordBaseline = async (project: string, image: string, id = `baseline-${project}-${image}`) => {
+export const recordBaseline = async (project: string, image: string, id = `baseline-${project}-${image}`, backend?: Backend) => {
   log("\nRecording a time-travel baseline (one clean run with archiving on)…");
   const hadHistory = snapshots(project, image).length > 0;
-  await startInstance({ id, project, image, port: await freePort(), quiet: true, pitr: true, baseline: true });
+  await startInstance({ id, project, image, port: await freePort(), quiet: true, pitr: true, baseline: true, backend });
   await stopInstance(id, { snapshot: false, quiet: true, cleanup: true });
   if (!hadHistory) await clearHistory(project, image);
   if (!readMeta(project, image).baselineRedo) fail(`'${image}' stopped without a clean shutdown — no baseline recorded`);

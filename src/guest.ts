@@ -1,5 +1,6 @@
 /**
- * Guests: one host process per running database (host.ts, which runs unkernel through its SDK). It
+ * Guests: one host process per running database (host.ts, which runs unkernel through its SDK, or
+ * vm-tr for a native VM: vm.ts). It
  * boots the shared OS layer read-only with the image as its data disk, mounts run/<id>/ at /ctl
  * (start script, options, stop signal) and, for a PITR database, its WAL archive at /wal. The
  * guest's Postgres port is forwarded to the host.
@@ -17,7 +18,23 @@ import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
 import { takeSnapshot, snapshots } from "./snapshots.ts";
-import { OS_LAYER, PKG, RUNS, ensureWalDisk, imagePath, readMeta, requireImage, touchUsed, withStartLock, writeMeta, writeWalStat } from "./store.ts";
+import {
+  type Backend,
+  OS_LAYER,
+  PKG,
+  RUNS,
+  defaultBackend,
+  ensureWalDisk,
+  imagePath,
+  readMeta,
+  readRegistry,
+  requireImage,
+  touchUsed,
+  withStartLock,
+  writeMeta,
+  writeWalStat,
+} from "./store.ts";
+import { VM_REV, ensureVm, vmBoot } from "./vm.ts";
 import { UserError, capture, fail, isAlive, log, run, waitFor } from "./util.ts";
 
 export const PINNED_UNKERNEL = "0.3.0-261207-8a09fc1";
@@ -36,6 +53,9 @@ export const ensureUnkernel = async () => {
   await mkdir(PKG, { recursive: true });
   await run(["npm", "install", "--prefix", PKG, "--no-audit", "--no-fund", `unkernel@${UNKERNEL_VERSION}`]);
 };
+
+/** What a backend needs to boot a guest, installed when it's missing. */
+export const ensureBackend = (backend: Backend) => (backend === "vm" ? ensureVm() : ensureUnkernel());
 
 // --- Node -------------------------------------------------------------------
 
@@ -70,38 +90,42 @@ export const findNode = async (): Promise<string[]> => {
 };
 
 export type BootOptions = {
+  backend?: Backend;
   data: string;
   ctl: string;
   forward?: number;
   cpus?: number;
   mem?: number;
-  /** The read-only root; only `setup` boots unkernel's stock Debian to build OS_LAYER. */
+  /** The read-only root; only `setup` boots unkernel's stock Debian to build OS_LAYER, always in unkernel. */
   distro?: string;
   disks?: string[];
 };
 
 /**
- * A guest's host process: host.ts boots unkernel through its SDK, one process per guest. The guest
- * waits for the 9p mount, then runs /ctl/guest.sh and powers off.
+ * A guest's host process, one per guest: vm-tr on the native VM backend (vm.ts), else host.ts, which boots
+ * unkernel through its SDK. That guest waits for the 9p mount, then runs /ctl/guest.sh and powers off.
  */
-export const bootArgs = async (o: BootOptions): Promise<string[]> => [
-  ...(await findNode()),
-  HOST,
-  "--sdk",
-  SDK,
-  "--distro",
-  o.distro ?? OS_LAYER,
-  ...(o.disks ?? []).flatMap((disk) => ["--disk", disk]),
-  "--data",
-  o.data,
-  "--mount",
-  `${o.ctl}:/ctl`,
-  ...(o.forward ? ["--forward", `${o.forward}:5432`] : []),
-  ...(o.cpus ? ["--cpus", String(o.cpus)] : []),
-  ...(o.mem ? ["--mem", String(o.mem)] : []),
-  "--input",
-  "until [ -f /ctl/guest.sh ]; do sleep 0.2; done; sh /ctl/guest.sh; poweroff\n",
-];
+export const bootArgs = async (o: BootOptions): Promise<string[]> => {
+  if (!o.distro && (o.backend ?? defaultBackend()) === "vm") return vmBoot({ ...o, os: OS_LAYER });
+  return [
+    ...(await findNode()),
+    HOST,
+    "--sdk",
+    SDK,
+    "--distro",
+    o.distro ?? OS_LAYER,
+    ...(o.disks ?? []).flatMap((disk) => ["--disk", disk]),
+    "--data",
+    o.data,
+    "--mount",
+    `${o.ctl}:/ctl`,
+    ...(o.forward ? ["--forward", `${o.forward}:5432`] : []),
+    ...(o.cpus ? ["--cpus", String(o.cpus)] : []),
+    ...(o.mem ? ["--mem", String(o.mem)] : []),
+    "--input",
+    "until [ -f /ctl/guest.sh ]; do sleep 0.2; done; sh /ctl/guest.sh; poweroff\n",
+  ];
+};
 
 // --- Readiness --------------------------------------------------------------
 
@@ -163,12 +187,17 @@ export type Instance = {
   cpus?: number;
   mem?: number;
   pgOptions?: string;
-  /** GUEST_REV of the pgtr that started it; missing for guests from before it was recorded. */
+  /** Missing for guests from before there was a choice: unkernel. */
+  backend?: Backend;
+  /** guestRev of the pgtr that started it; missing for guests from before it was recorded. */
   rev?: string;
 };
 
-/** A guest that runs older guest code than this pgtr's: it changes only at the guest's next start. */
-export const staleGuest = (instance: Instance) => instance.rev !== GUEST_REV;
+/** A guest that runs older guest code than this pgtr's, or not on its database's backend: both change only at its next start. */
+export const staleGuest = (instance: Instance) => {
+  const backend = instance.backend ?? "unkernel";
+  return instance.rev !== guestRev(backend) || backend !== (readRegistry()[instance.id]?.backend ?? defaultBackend());
+};
 
 const instanceDir = (id: string) => join(RUNS, id);
 
@@ -251,10 +280,14 @@ sync
 `;
 
 /**
- * What a guest runs, as a short hash: its host process, its script and the unkernel behind them.
+ * What a guest runs, as a short hash: its host process, its script and the unkernel (or kernel) behind them.
  * Recorded with each guest, so one started before an update can be told apart (pgtr restart).
  */
-export const GUEST_REV = createHash("sha256").update(readFileSync(HOST)).update(GUEST_SH).update(UNKERNEL_VERSION).digest("hex").slice(0, 12);
+const GUEST_REVS: Record<Backend, string> = {
+  unkernel: createHash("sha256").update(readFileSync(HOST)).update(GUEST_SH).update(UNKERNEL_VERSION).digest("hex").slice(0, 12),
+  vm: createHash("sha256").update(VM_REV).update(GUEST_SH).digest("hex").slice(0, 12),
+};
+export const guestRev = (backend: Backend) => GUEST_REVS[backend];
 
 /** A job's result from inside a guest. */
 export type ExecResult = { code: number; out: string; err: string };
@@ -311,6 +344,8 @@ const recordCollationDrift = async (project: string, image: string, port: number
 };
 
 export type StartSpec = {
+  /** Missing: the store's default. */
+  backend?: Backend;
   id: string;
   project: string;
   image: string;
@@ -368,7 +403,8 @@ const ensureBaseline = async (spec: StartSpec) => {
 const launch = async (spec: StartSpec): Promise<Instance> => {
   if (!existsSync(OS_LAYER)) throw new Error(`no OS layer at ${OS_LAYER} — run pgtr setup`);
   if (await portTaken(spec.port)) throw new Error(`something already listens on :${spec.port}`);
-  await ensureUnkernel();
+  const backend = spec.backend ?? defaultBackend();
+  await ensureBackend(backend);
 
   const meta = readMeta(spec.project, spec.image);
   if (meta.baselineRedo) await writeMeta(spec.project, spec.image, { ...meta, baselineRedo: null });
@@ -402,7 +438,15 @@ const launch = async (spec: StartSpec): Promise<Instance> => {
   await writeFile(join(ctl, "pg-user"), meta.user);
 
   const out = openSync(join(ctl, "console.log"), "a");
-  const [node, ...args] = await bootArgs({ data: requireImage(spec.project, spec.image), ctl, forward: spec.port, cpus: spec.cpus, mem: spec.mem, disks });
+  const [node, ...args] = await bootArgs({
+    backend,
+    data: requireImage(spec.project, spec.image),
+    ctl,
+    forward: spec.port,
+    cpus: spec.cpus,
+    mem: spec.mem,
+    disks,
+  });
   const child = spawn(node as string, args, { detached: true, stdio: ["ignore", out, out], env: { ...process.env, ...NODE_ENV } });
   child.unref();
   if (!child.pid) throw new Error(`could not start ${spec.id}`);
@@ -418,7 +462,8 @@ const launch = async (spec: StartSpec): Promise<Instance> => {
     ...(spec.cpus ? { cpus: spec.cpus } : {}),
     ...(spec.mem ? { mem: spec.mem } : {}),
     ...(spec.pgOptions ? { pgOptions: spec.pgOptions } : {}),
-    rev: GUEST_REV,
+    backend,
+    rev: guestRev(backend),
   };
   await writeFile(join(ctl, "instance.json"), `${JSON.stringify(instance)}\n`);
   return instance;

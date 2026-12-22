@@ -9,7 +9,23 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { SDK, UNKERNEL_VERSION, findNode, readInstance, runningInstances, staleGuest } from "./guest.ts";
-import { DAEMON_SOCK, OS_LAYER, PKG, RUNS, STORE, hasImage, imageNames, imageRef, imagesDir, portRetrySec, projects, readMeta, readRegistry } from "./store.ts";
+import {
+  DAEMON_SOCK,
+  OS_LAYER,
+  PKG,
+  RUNS,
+  STORE,
+  hasImage,
+  imageNames,
+  imageRef,
+  imagesDir,
+  portRetrySec,
+  projects,
+  readMeta,
+  readRegistry,
+  usesVm,
+} from "./store.ts";
+import { vmBuilt } from "./vm.ts";
 import { codeRev, fail, isAlive } from "./util.ts";
 
 // --- Leftovers -----------------------------------------------------------------
@@ -98,6 +114,12 @@ export const checks = async (
   if (!existsSync(SDK)) issues.push({ level: "error", title: "unkernel isn't installed", fix: "pgtr setup" });
   else if (!readFileSync(pkg, "utf8").includes(`"version": "${UNKERNEL_VERSION}"`))
     issues.push({ level: "warn", title: `unkernel isn't the pinned ${UNKERNEL_VERSION}`, fix: "pgtr setup" });
+  if (usesVm() && !vmBuilt())
+    issues.push({
+      level: "warn",
+      title: "vm-tr, which runs the native VM backend, isn't installed for this pgtr (the next start installs it)",
+      fix: "pgtr setup",
+    });
   try {
     await findNode();
   } catch (error) {
@@ -118,7 +140,7 @@ export const checks = async (
   if (stale.length)
     issues.push({
       level: "warn",
-      title: `${stale.sort().join(", ")} run${stale.length === 1 ? "s" : ""} guest code from before an update (it changes at the next start)`,
+      title: `${stale.sort().join(", ")} run${stale.length === 1 ? "s" : ""} guest code from before an update, or not on the chosen backend (it changes at the next start)`,
       fix: "pgtr restart --stale",
     });
   for (const db of registry) {
