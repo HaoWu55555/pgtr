@@ -370,7 +370,9 @@ export const updateRegistry = async <T>(fn: (dbs: Record<string, Db>) => T | Pro
   }
 };
 
-export const INTERNAL_PORTS = { from: 39000, to: 39999 };
+/** Where the daemon reaches its guests: 1000 ports from PGTR_INTERNAL_PORT (default 39000). Stores in use at once need their own. */
+const firstInternal = Number(process.env.PGTR_INTERNAL_PORT) || 39000;
+export const INTERNAL_PORTS = { from: firstInternal, to: firstInternal + 999 };
 
 /** Seconds between the daemon's tries at a port something else holds (PGTR_PORT_RETRY_SEC, default 30). */
 export const portRetrySec = () => Math.max(1, Number(process.env.PGTR_PORT_RETRY_SEC) || 30);

@@ -43,7 +43,7 @@ import {
 import { VM_DIR, ensureVm, vmBuilt } from "./vm.ts";
 import { requireSpace } from "./health.ts";
 import { snapshots } from "./snapshots.ts";
-import { capture, fail, log, onInterrupt, run, shellQuote as sq } from "./util.ts";
+import { capture, fail, haltIfInterrupted, log, onInterrupt, run, shellQuote as sq } from "./util.ts";
 
 const DATA_DISK = "32g";
 // The OS layer's build disk; its size is also how the guest tells it apart from the 4 GiB data disk.
@@ -258,12 +258,14 @@ export const withGuest = async <T>(
       pitr,
       backend: tuning.backend,
       ...(tuning.bulk ? { cpus: BUILD_CPUS, mem: BUILD_MEM, pgOptions: BUILD_PG_OPTIONS } : {}),
-    });
+    }).finally(haltIfInterrupted);
     const exec = (script: string) => guestExec(id, script);
     const result = await fn(`postgresql://${meta.user}@127.0.0.1:${port}/${meta.db}`, port, exec).catch(async (error: unknown) => {
+      await haltIfInterrupted();
       await stopInstance(id, { snapshot: pitr, quiet: true });
       throw error;
     });
+    await haltIfInterrupted();
     await stopInstance(id, { snapshot: pitr, quiet: true, cleanup: true });
     return result;
   } finally {

@@ -35,7 +35,7 @@ import {
   requireImage,
   updateRegistry,
 } from "./store.ts";
-import { UserError, ago, codeRev, confirm, fail, localTime, log, parseTime, run, runInterruptCleanups } from "./util.ts";
+import { UserError, ago, codeRev, confirm, fail, haltIfInterrupted, localTime, log, parseTime, run, runInterruptCleanups } from "./util.ts";
 
 const HELP = `
 pgtr — Postgres with branches and time travel, each database a file in a Linux guest of its own.
@@ -735,7 +735,8 @@ const cmdGc = async (project: string, older: string, yes: boolean) => {
 };
 
 if (import.meta.main)
-  await main().catch((error: unknown) => {
+  await main().catch(async (error: unknown) => {
+    await haltIfInterrupted();
     console.error(error instanceof UserError ? error.message : error instanceof Error ? error.message : String(error));
     process.exit(1);
   });

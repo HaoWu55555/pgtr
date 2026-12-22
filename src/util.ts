@@ -54,9 +54,16 @@ export const onInterrupt = (fn: () => Promise<unknown>) => {
   cleanups.add(fn);
   return () => void cleanups.delete(fn);
 };
+let interrupted = false;
 export const runInterruptCleanups = async () => {
+  interrupted = true;
   for (const fn of [...cleanups].reverse()) await fn().catch(() => {});
   cleanups.clear();
+};
+
+/** Once interrupted, never returns: the clean-up ends the process, and work still under way mustn't race it. */
+export const haltIfInterrupted = async (): Promise<void> => {
+  if (interrupted) await new Promise(() => {});
 };
 
 /** EPERM means the process exists but isn't ours to signal: alive, all the same. */

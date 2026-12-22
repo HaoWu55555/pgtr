@@ -16,6 +16,9 @@
 - **A mark after an unclean stop is exact**: it starts the database rather than pointing at the last
   clean stop's snapshot.
 - **`pgtr new` checks its port first**, not after the import.
+- **Ctrl-C works while a guest is booting.** `pgtr run` (and anything else with a throwaway guest) waited
+  for its command to end, or 150 s, because the booting guest deleted the request to stop.
+- **`PGTR_INTERNAL_PORT`** moves the ports the daemon reaches its guests on, for two stores in use at once.
 
 ## 0.3.0 — 2026-12-19
 

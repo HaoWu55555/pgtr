@@ -73,7 +73,9 @@ describe("real guests", {
     port = await freePort();
     // No Postgres tools on this PATH: everything pgtr itself needs runs inside its guests.
     const bare = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)].join(":");
-    env = { PGTR_HOME: home, PGTR_PROJECT: "", PGTR_IDLE_MIN: "0.15", PGTR_UI_PORT: String(await freePort()), PATH: bare };
+    // Internal ports of its own, so two runs at once (one per backend) and the developer's databases don't clash.
+    const internal = String(40_000 + (process.pid % 80) * 100);
+    env = { PGTR_HOME: home, PGTR_PROJECT: "", PGTR_IDLE_MIN: "0.15", PGTR_UI_PORT: String(await freePort()), PGTR_INTERNAL_PORT: internal, PATH: bare };
     for (const tool of ["psql", "pg_dump", "pg_restore"])
       assert.ok(
         bare.split(":").every((d) => !existsSync(join(d, tool))),
@@ -185,8 +187,11 @@ describe("real guests", {
     for (let i = 0; i < 60 && !(await readInstance(id)); i++) await sleep(1000);
     assert.ok(await readInstance(id), "the run's guest came up");
     assert.equal(await state("it-dev"), "paused");
+    // Its guest is still booting here, so this is also a stop that arrives during the boot.
+    const interruptedAt = Date.now();
     child.kill("SIGINT");
     assert.equal(await new Promise((r) => child.once("exit", r)), 130);
+    assert.ok(Date.now() - interruptedAt < 40_000, "it didn't wait for the command (sleep 60)");
     assert.equal(await readInstance(id), null, "its guest is gone");
     assert.notEqual(await state("it-dev"), "paused");
     assert.equal(await batches(), "A=3 B=4 D=6");
