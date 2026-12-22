@@ -9,7 +9,7 @@ so), `image:<name>` means the image: `pgtr branch old --from image:app-dev`.
 
 | Command | |
 |---|---|
-| `setup [--rebuild] [--packages "<apt packages>"]` | Install the pinned unkernel and build the OS layer (Debian 13 + PostgreSQL 18 + pgvector). `--rebuild` makes it again; `--packages` adds apt packages. |
+| `setup [--rebuild] [--packages "<apt packages>"] [--backend vm\|unkernel]` | Install the pinned unkernel and build the OS layer (Debian 13 + PostgreSQL 18 + pgvector). `--rebuild` makes it again; `--packages` adds apt packages. `--backend` sets what runs databases by default, and installs vm-tr for `vm` (see [How it works](how-it-works.md#the-native-vm-backend)). |
 | `new <db> --port N [--dump <file> \| --url <uri> \| --from <img>] [--user U] [--db D] [--no-pitr]` | A running database with time travel, in one step. Keeps `<db>-base` as its starting point (except with `--from`). User and database default to `postgres`. |
 | `status` | The daemon, every database (port, state, image, connections), free space and a count of problems. |
 | `doctor [--fix]` | Every problem, worst first, with the command that fixes it; exits 1 if any is an error. `--fix` removes leftovers of interrupted runs. |
@@ -38,14 +38,14 @@ so), `image:<name>` means the image: `pgtr branch old --from image:app-dev`.
 
 | Command | |
 |---|---|
-| `db add <name> --port N --image <img> [--pitr] [--cpus N] [--mem MiB] [--pg-options "-c k=v …"]` | Register a database. It starts on its first connection. |
-| `db set <name> [--image <img>] [--port N] [--cpus N] [--mem MiB] [--pg-options …] [--pitr \| --no-pitr]` | Change it. A new image is served from the next connection. |
+| `db add <name> --port N --image <img> [--pitr] [--cpus N] [--mem MiB] [--pg-options "-c k=v …"] [--backend vm\|unkernel]` | Register a database. It starts on its first connection. |
+| `db set <name> [--image <img>] [--port N] [--cpus N] [--mem MiB] [--pg-options …] [--pitr \| --no-pitr] [--backend vm\|unkernel\|default]` | Change it. A new image is served from the next connection. |
 | `db back <name>` | Serve the image it served before the last switch. |
 | `db rm <name>` | Unregister it (its image is kept). |
 | `dbs [--all] [--json]` | This project's databases (`--all`: every project). |
 | `url [<db>]` | Its connection URL, and nothing else, so `DATABASE_URL=$(pgtr url)` works. Without a name, the project's only database (it says which names to pick from when there are several). |
 | `up [<db>…]` / `down [<db>…]` | Start or stop now (default: every database of the project). A stopped database still wakes on the next connection. |
-| `restart [<db>…] [--stale]` | Stop and start again (default: the project's running databases); open connections drop. `--stale`: every running database whose guest code is from before an update (`status` marks them "older code"). |
+| `restart [<db>…] [--stale]` | Stop and start again (default: the project's running databases); open connections drop. `--stale`: every running database whose guest code is from before an update, or that isn't on its backend yet (`status` marks them "older code or backend"). |
 
 ## Time travel
 

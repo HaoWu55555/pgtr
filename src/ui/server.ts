@@ -17,7 +17,7 @@ import { type Issue, checks } from "../health.ts";
 import { history } from "../pitr.ts";
 import { retentionMs, snapshots } from "../snapshots.ts";
 import { readJournal } from "../journal.ts";
-import { DAEMON_LOG, IMAGE_REF, STORE, checkName, hasImage, imageNames, projects, readRegistry, readWalStat, walDisk } from "../store.ts";
+import { DAEMON_LOG, IMAGE_REF, STORE, checkName, defaultBackend, hasImage, imageNames, projects, readRegistry, readWalStat, walDisk } from "../store.ts";
 import { UserError } from "../util.ts";
 
 export type UiDeps = {
@@ -111,7 +111,15 @@ export const createUi = (deps: UiDeps, port: number) => {
               .filter((e) => e.kind === "serve")
               .at(-1) ?? null;
           const back = lastServe && "prev" in lastServe && lastServe.prev && hasImage(d.project, lastServe.prev) ? lastServe.prev : null;
-          return { ...d, state: live.get(d.name)?.state ?? "stopped", connections: live.get(d.name)?.connections ?? 0, url: ops.urlOf(d), lastServe, back };
+          return {
+            ...d,
+            backend: d.backend ?? defaultBackend(),
+            state: live.get(d.name)?.state ?? "stopped",
+            connections: live.get(d.name)?.connections ?? 0,
+            url: ops.urlOf(d),
+            lastServe,
+            back,
+          };
         });
         return { store: STORE, projects: projects(), dbs, retentionDays: retentionMs() / 86_400_000, idleMin: Number(process.env.PGTR_IDLE_MIN ?? 15) };
       }

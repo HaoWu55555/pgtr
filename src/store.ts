@@ -4,6 +4,8 @@
  *
  *   os/pg18.ext4                       read-only root every guest boots
  *   pkg/                               unkernel, pinned
+ *   vm/<version>/                      vm-tr, for the native VM backend, when it's used
+ *   settings.json                      the default backend
  *   dbs.json                           the registry: name → port, image, resources, pitr
  *   run/<id>/                          a running guest: instance.json, console.log, guest.sh, stop
  *   projects/<p>/images/<i>.img|.json  data disk + lineage
@@ -25,6 +27,7 @@ export const OS_LAYER = join(STORE, "os", "pg18.ext4");
 export const PKG = join(STORE, "pkg");
 export const RUNS = join(STORE, "run");
 export const REGISTRY = join(STORE, "dbs.json");
+const SETTINGS = join(STORE, "settings.json");
 /**
  * The user's own temporary folder (/var/folders/…/T), from the system rather than $TMPDIR, so the CLI
  * and the login agent agree; /tmp, which any user can write to, only if there is none.
@@ -202,6 +205,22 @@ export const projects = (): string[] => (existsSync(join(STORE, "projects")) ? r
 
 // --- Registry ---------------------------------------------------------------
 
+/** What runs a guest: unkernel (Linux in WebAssembly) or a native VM (see vm.ts). */
+export type Backend = "unkernel" | "vm";
+export const BACKENDS: readonly Backend[] = ["unkernel", "vm"];
+export const checkBackend = (name: string): Backend => BACKENDS.find((b) => b === name) ?? fail(`no backend '${name}' — ${BACKENDS.join(" or ")}`);
+
+/** The store's default, for throwaway guests and databases that don't name one. PGTR_BACKEND is for scratch stores. */
+export const defaultBackend = (): Backend => {
+  const set = process.env.PGTR_BACKEND || (existsSync(SETTINGS) && (JSON.parse(readFileSync(SETTINGS, "utf8")) as { backend?: string }).backend);
+  return set ? checkBackend(set) : "unkernel";
+};
+export const setDefaultBackend = async (backend: Backend) => {
+  await mkdir(STORE, { recursive: true });
+  await writeFile(`${SETTINGS}.tmp`, `${JSON.stringify({ backend })}\n`);
+  await rename(`${SETTINGS}.tmp`, SETTINGS);
+};
+
 export type Db = {
   name: string;
   project: string;
@@ -212,10 +231,15 @@ export type Db = {
   cpus?: number;
   mem?: number;
   pgOptions?: string;
+  /** Missing: the store's default. */
+  backend?: Backend;
   pitr: boolean;
 };
 
 export const readRegistry = (): Record<string, Db> => (existsSync(REGISTRY) ? (JSON.parse(readFileSync(REGISTRY, "utf8")) as Record<string, Db>) : {});
+
+/** Whether anything here runs on the native VM: the store's default, or a database that asks for it. */
+export const usesVm = () => defaultBackend() === "vm" || Object.values(readRegistry()).some((db) => db.backend === "vm");
 
 export const writeRegistry = async (dbs: Record<string, Db>) => {
   await mkdir(STORE, { recursive: true });

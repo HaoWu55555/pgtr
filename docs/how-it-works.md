@@ -28,6 +28,23 @@ The guest runs `/ctl/guest.sh`, which starts Postgres with the database's option
 `stop` file to appear in `/ctl`, then stops Postgres cleanly and powers off. Postgres listens inside
 the guest on port 5432, which unkernel forwards to an internal port on the Mac's `127.0.0.1`.
 
+### The native VM backend
+
+`pgtr setup --backend vm` makes a native VM run the guests instead: Linux on Apple's
+Virtualization.framework, on the real CPU, run by [vm-tr](https://github.com/swuecho/vm-tr). The OS layer, the
+images, `guest.sh` and everything built on them are the same, so an image can move between backends.
+
+- `src/vm.ts` puts vm-tr's pinned release (the program, a Linux kernel and an initrd) in `vm/<version>/` and
+  starts one `vm-tr run` process per guest; macOS runs the VM itself in a helper process of its own. Only
+  `setup` still boots unkernel, to make the OS layer.
+- The disks are the same ext4 files, attached as they are (`--disk`, not vm-tr's own `.vmtr` format). A flush in
+  the guest is `F_FULLFSYNC` on the Mac, as in unkernel: a commit Postgres has reported is on the drive.
+- vm-tr's initrd runs `src/vm-init.sh` from the run folder as PID 1 (`--init`). It mounts the disks the way
+  unkernel does, runs `guest.sh` and closes the file system before powering off.
+- vm-tr forwards the port, passes connections to `10.0.2.2` to the Mac's `127.0.0.1` (`--host-loopback`), and
+  keeps the clock right, which stands still in a VM while the Mac sleeps. Outbound traffic goes through macOS's
+  NAT, with one address per image.
+
 ### Tools inside the guest
 
 `guest.sh` also watches `/ctl/exec/` for job scripts. pgtr drops `pg_dump`, `pg_restore` and the like
@@ -107,6 +124,8 @@ uses the image the database was serving at T. Pruning happens inside the guest a
 ~/.pgtr/                         PGTR_HOME
   os/pg18.ext4                   the read-only root every guest boots
   pkg/                           unkernel, pinned
+  vm/<version>/                  vm-tr, for the native VM backend, when it's used
+  settings.json                  the default backend, once chosen
   dbs.json                       the registry (written under a lock)
   daemon.sock                    the daemon's control socket
   daemon.log(.1), daemon.out     its log (rotated at 5 MB) and crash output
@@ -135,4 +154,4 @@ pgtr is for development data on your own machine.
 The guest's CPU is emulated: every arm64 instruction is translated to WebAssembly, and every memory
 access goes through a software MMU. Short queries are dominated by I/O and feel native; heavy joins
 and sorts are about 10× slower. More guest CPUs (`--cpus`) let Postgres spread heavy queries across
-parallel workers, which helps.
+parallel workers, which helps. The [native VM backend](#the-native-vm-backend) has no emulation at all.

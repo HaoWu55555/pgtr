@@ -85,7 +85,8 @@ Start from real data with `pgtr new app-dev --port 5432 --dump prod.dump` (a `pg
 ## Limits, honestly
 
 - **Speed.** The guest's CPU is emulated. Short queries feel normal; heavy joins and sorts are about
-  10× slower than native. Fine for development, not for benchmarking.
+  10× slower than native. Fine for development, not for benchmarking. The native VM backend
+  (`pgtr setup --backend vm`, new) runs on the real CPU; it needs Apple silicon.
 - **macOS only**, for now.
 - **Development data only.** Databases listen on 127.0.0.1 with trust authentication.
 - **unkernel is young** (0.x). pgtr pins an exact version.
@@ -102,5 +103,6 @@ Bug reports and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING
 
 pgtr downloads [unkernel](https://github.com/pithings/unkernel) (MIT, with a GPL-2.0 Linux kernel)
 at setup, and builds a local Debian image with PostgreSQL and pgvector from their official
-packages; each keeps its own license. pgtr doesn't redistribute any of them. Its one runtime
+packages; each keeps its own license. The native VM backend, when chosen, downloads
+[vm-tr](https://github.com/swuecho/vm-tr) (MIT), whose release includes Alpine's Linux kernel and busybox (GPL-2.0). pgtr doesn't redistribute any of them. Its one runtime
 dependency is [postgres.js](https://github.com/porsager/postgres) (Unlicense).

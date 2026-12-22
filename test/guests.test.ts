@@ -67,6 +67,9 @@ describe("real guests", {
     mkdirSync(join(home, "os"), { recursive: true });
     await new Promise<void>((resolve, reject) => execFile("cp", ["-c", osLayer, join(home, "os", "pg18.ext4")], (e) => (e ? reject(e) : resolve())));
     if (existsSync(join(realHome, "pkg"))) symlinkSync(join(realHome, "pkg"), join(home, "pkg"));
+    // vm-tr as a clone, never a link: a test must not install into the real store.
+    const vm = join(realHome, "vm");
+    if (existsSync(vm)) await new Promise<void>((resolve, reject) => execFile("cp", ["-Rc", vm, join(home, "vm")], (e) => (e ? reject(e) : resolve())));
     port = await freePort();
     // No Postgres tools on this PATH: everything pgtr itself needs runs inside its guests.
     const bare = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)].join(":");
@@ -239,6 +242,46 @@ describe("real guests", {
     await sql("delete from t");
     await pgtr("restore", "quick", "--to-mark", "after crash", "--as", "undone-2", "--checkout");
     assert.equal(await rows(), 7);
+  });
+
+  test("a database moves to the other backend and back, with its data, changes to / and history", { timeout: 300_000 }, async (t) => {
+    const { vmBuilt } = await import("../src/vm.ts");
+    if (!vmBuilt()) return t.skip("the native VM backend isn't installed — pgtr setup --backend vm, or set PGTR_VM_TR");
+    const { guestExec, pgQuery, readInstance } = await import("../src/guest.ts");
+    const db = (JSON.parse(await pgtr("dbs", "--json")) as { name: string; port: number }[]).find((d) => d.name === "quick")!;
+    const sql = <T>(s: string) => pgQuery<T>(db.port, "dev", "devdb", s, 60);
+    await sql("create table moved (at text)");
+    for (const backend of ["vm", "unkernel", "vm"]) {
+      await pgtr("db", "set", "quick", "--backend", backend);
+      await sql(`insert into moved values ('${backend}')`);
+      assert.equal((await readInstance("quick"))!.backend, backend);
+      assert.equal((await guestExec("quick", "echo x | sudo tee -a /opt/moved | wc -l")).code, 0);
+    }
+    assert.deepEqual(
+      (await sql<{ at: string }>("select at from moved")).map((r) => r.at),
+      ["vm", "unkernel", "vm"],
+    );
+    assert.equal((await guestExec("quick", "cat /opt/moved")).out, "x\nx\nx\n");
+    await pgtr("mark", "quick", "moved");
+    await sql("delete from moved");
+    await pgtr("db", "set", "quick", "--backend", "default");
+    await pgtr("restore", "quick", "--to-mark", "moved", "--as", "after-move", "--checkout");
+    assert.equal((await sql<{ n: number }>("select count(*)::int n from moved"))[0]!.n, 3);
+  });
+
+  test("a guest reaches the Mac's 127.0.0.1 as 10.0.2.2, whole streams included", async () => {
+    const { guestExec } = await import("../src/guest.ts");
+    const server = net.createServer({ allowHalfOpen: true }, (c) => {
+      let n = 0;
+      c.on("data", (d) => (n += d.length)).on("end", () => c.end(`got ${n}`));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const at = (server.address() as net.AddressInfo).port;
+    await batches(); // wakes it-dev
+    const perl = `$s = IO::Socket::INET->new(PeerAddr => "10.0.2.2:${at}") or die $!; print $s "x" x 3000000; shutdown($s, 1); print <$s>`;
+    const { out, err } = await guestExec("it-dev", `timeout 30 perl -MIO::Socket::INET -e '${perl}'`);
+    server.close();
+    assert.equal(out, "got 3000000", err);
   });
 
   test("images from a dump file and from a URL, with no Postgres tools on the Mac", { timeout: 300_000 }, async () => {

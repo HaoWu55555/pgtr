@@ -6,6 +6,8 @@
  *   npm run bench -- --unkernel 0.3.0-261130-3ef745b,0.3.0-261207-8a09fc1
  *   npm run bench -- --compare bench/results/a.json bench/results/b.json
  *
+ * PGTR_BACKEND=vm runs it on the native VM (vm-tr from ~/.pgtr/vm or PGTR_VM_TR).
+ *
  * Each version runs in its own process with its own throwaway store (PGTR_HOME), with the OS layer
  * cloned from ~/.pgtr (or PGTR_TEST_OS); the real store and its daemon are never touched. A run
  * boots a guest, generates the same deterministic data set, then times each workload (one warm-up,
@@ -24,6 +26,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS = join(HERE, "results");
 const PKG_CACHE = join(HERE, ".cache");
+const onVm = process.env.PGTR_BACKEND === "vm";
 
 type Config = { version: string; runs: number; scale: number; cpus: number; mem: number; only: string[] };
 type Stat = { median: number; min: number; max: number; samples: number[] };
@@ -264,6 +267,8 @@ const runVersion = async (config: Config, osLayer: string): Promise<Result> => {
     const pkg = join(PKG_CACHE, config.version);
     mkdirSync(pkg, { recursive: true });
     symlinkSync(pkg, join(home, "pkg"));
+    const vm = join(homedir(), ".pgtr", "vm");
+    if (onVm && existsSync(vm)) await exec("cp", ["-Rc", vm, join(home, "vm")]);
     const out = join(home, "result.json");
     const env = {
       ...process.env,
@@ -275,7 +280,7 @@ const runVersion = async (config: Config, osLayer: string): Promise<Result> => {
     };
     await exec(process.execPath, [fileURLToPath(import.meta.url), "--worker"], env);
     const { setup, workloads } = JSON.parse(readFileSync(out, "utf8")) as Pick<Result, "setup" | "workloads">;
-    return { version: config.version, host: hostname(), node: process.version, date: new Date().toISOString(), config, setup, workloads };
+    return { version: onVm ? "native-vm" : config.version, host: hostname(), node: process.version, date: new Date().toISOString(), config, setup, workloads };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -377,9 +382,9 @@ const main = async () => {
       mem: Number(values.mem),
       only: values.only?.split(",") ?? [],
     };
-    console.error(`\n== unkernel ${version}`);
+    console.error(`\n== ${onVm ? "native VM" : `unkernel ${version}`}`);
     const result = await runVersion(config, osLayer);
-    const file = join(RESULTS, `${result.date.replace(/[:.]/g, "-")}-${version}.json`);
+    const file = join(RESULTS, `${result.date.replace(/[:.]/g, "-")}-${result.version}.json`);
     writeFileSync(file, `${JSON.stringify(result, null, 2)}\n`);
     console.error(`  saved ${file}`);
     results.push(result);

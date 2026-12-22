@@ -22,8 +22,10 @@ import {
   DAEMON_LOG,
   IMAGE_REF,
   STORE,
+  checkBackend,
   checkName,
   checkNewName,
+  defaultBackend,
   hasImage,
   imageNames,
   projects,
@@ -36,11 +38,12 @@ import {
 import { UserError, ago, codeRev, confirm, fail, localTime, log, parseTime, run, runInterruptCleanups } from "./util.ts";
 
 const HELP = `
-pgtr — Postgres with branches and time travel, each database a file in an unkernel guest.
+pgtr — Postgres with branches and time travel, each database a file in a Linux guest of its own.
 
 Start here
   pgtr setup [--rebuild] [--packages "<apt packages>"]   build the OS layer (Debian + Postgres 18 + pgvector)
-  pgtr new <db> --port N [--dump <file> | --url <postgres://…> | --from <img>] [--user U --db D] [--no-pitr]
+             [--backend vm|unkernel]                     what runs databases by default (unkernel; vm: a native VM)
+  pgtr new <db> --port N [--dump <file> | --url <postgres://…> | --from <img>] [--user U --db D] [--no-pitr] [--backend …]
                                                          a database, running, with time travel on
   pgtr status                                            the daemon, every database, disk, problems
 
@@ -59,6 +62,7 @@ Images (per project: --project, PGTR_PROJECT, or pgtr.json)
 Databases (a name, a port, the image behind it)
   pgtr db add <name> --port N --image <img> [--cpus N] [--mem MiB] [--pg-options "-c k=v …"] [--pitr]
   pgtr db set <name> [--image <img>] [--port N] [--cpus N] [--mem MiB] [--pg-options …] [--pitr | --no-pitr]
+                                                         both: --backend vm|unkernel|default
   pgtr db rm <name> · db back <name>                     back: serve the image it served before
   pgtr dbs [--all] [--json] · url [<db>] · up [<db>…] · down [<db>…]
   pgtr restart [<db>…] [--stale]                         stop and start again (default: the running ones);
@@ -130,6 +134,7 @@ const main = async () => {
       rows: { type: "string", multiple: true },
       "schema-only": { type: "boolean" },
       stale: { type: "boolean" },
+      backend: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -157,10 +162,11 @@ const main = async () => {
   const imageOf = (name: string) => ops.imageOf(project, name);
   const q = (images: string[], fn: () => Promise<void>) => quiesce(project, images, fn);
   const urlOf = ops.urlOf;
+  const backend = values.backend === undefined || values.backend === "default" ? undefined : checkBackend(values.backend);
 
   switch (command) {
     case "setup":
-      return setup({ rebuild: !!values.rebuild, packages: values.packages?.split(/\s+/).filter(Boolean) ?? [] });
+      return setup({ rebuild: !!values.rebuild, packages: values.packages?.split(/\s+/).filter(Boolean) ?? [], backend });
 
     case "image": {
       if (sub === "baseline") {
@@ -183,6 +189,7 @@ const main = async () => {
         dump: values.dump ? resolve(values.dump) : undefined,
         url: values.url,
         run: values.run,
+        backend,
         quiesce: q,
       });
     }
@@ -390,11 +397,12 @@ const main = async () => {
           db: values.db ?? "postgres",
           dump: values.dump ? resolve(values.dump) : undefined,
           url: values.url,
+          backend,
           quiesce: q,
         });
       }
       await ops.branchImage(project, values.from ?? `${IMAGE_REF}${parent}`, name);
-      const added = await ops.addDb({ name, project, port, image: name, pitr: !values["no-pitr"] });
+      const added = await ops.addDb({ name, project, port, image: name, backend, pitr: !values["no-pitr"] });
       await daemon(`/warm?id=${name}`);
       log(`\n✓ ${name} is running${added.pitr ? " with time travel" : ""}: ${urlOf(added)}`);
       return log(`  it stops after ${process.env.PGTR_IDLE_MIN ?? 15} idle minutes and wakes on the next connection · pgtr ui to see it`);
@@ -475,7 +483,7 @@ const main = async () => {
           const running = await runningByName();
           for (const e of await endpoints())
             log(
-              `  ${e.name.padEnd(22)} :${String(e.port).padEnd(6)} ${e.state.padEnd(9)} ${e.project}/${e.image}${e.pitr ? " · pitr" : ""}${e.connections ? `  (${e.connections} conn)` : ""}${olderCode(running, e.name)}`,
+              `  ${e.name.padEnd(22)} :${String(e.port).padEnd(6)} ${e.state.padEnd(9)} ${e.project}/${e.image}${e.pitr ? " · pitr" : ""}${onVm(running, e)}${e.connections ? `  (${e.connections} conn)` : ""}${olderCode(running, e.name)}`,
             );
           return;
         }
@@ -514,6 +522,7 @@ const cmdDb = async (project: string, sub: string | undefined, name: string | un
         cpus: int("cpus"),
         mem: int("mem"),
         pgOptions: v["pg-options"] as string | undefined,
+        ...(v.backend && v.backend !== "default" ? { backend: checkBackend(v.backend as string) } : {}),
         pitr: !!v.pitr,
       });
       return log(`${added.name}  :${added.port}  ${project}/${added.image}${added.pitr ? "  · time travel on" : ""}  — starts on the first connection`);
@@ -533,13 +542,14 @@ const cmdDb = async (project: string, sub: string | undefined, name: string | un
       if (v.cpus !== undefined) change.cpus = int("cpus");
       if (v.mem !== undefined) change.mem = int("mem");
       if (v["pg-options"] !== undefined) change.pgOptions = v["pg-options"] as string;
+      if (v.backend !== undefined) change.backend = v.backend === "default" ? undefined : checkBackend(v.backend as string);
       if (v.pitr) change.pitr = true;
       if (v["no-pitr"]) change.pitr = false;
       await ops.setDb(db.name, change);
       return log(
         `${db.name}  ${
           Object.entries(change)
-            .map(([k, val]) => `${k}=${val}`)
+            .map(([k, val]) => `${k}=${val ?? "default"}`)
             .join("  ") || "unchanged"
         }`,
       );
@@ -678,11 +688,17 @@ _pgtr() {
 }
 compdef _pgtr pgtr`;
 
+/** " · vm" for a database on the native VM: where it runs now, or where it would start. */
+const onVm = (running: Map<string, Instance>, db: Db) => {
+  const live = running.get(db.name);
+  return (live ? (live.backend ?? "unkernel") : (db.backend ?? defaultBackend())) === "vm" ? " · vm" : "";
+};
+
 /** Running guests by database name, to mark the ones on older guest code. */
 const runningByName = async () => new Map((await runningInstances()).map((i) => [i.id, i]));
 const olderCode = (running: Map<string, Instance>, name: string) => {
   const live = running.get(name);
-  return live && staleGuest(live) ? "  older code (pgtr restart --stale)" : "";
+  return live && staleGuest(live) ? "  older code or backend (pgtr restart --stale)" : "";
 };
 
 const cmdStatus = async () => {
@@ -699,7 +715,7 @@ const cmdStatus = async () => {
     const e = live?.get(d.name);
     const state = e && !e.listening ? "no port" : e?.lastError ? "failing" : (e?.state ?? "stopped");
     log(
-      `  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${state.padEnd(9)} ${`${d.project}/${d.image}`.padEnd(34)}${d.pitr ? " time travel" : ""}${e?.connections ? `  ${e.connections} conn` : ""}${olderCode(running, d.name)}`,
+      `  ${d.name.padEnd(22)} :${String(d.port).padEnd(6)} ${state.padEnd(9)} ${`${d.project}/${d.image}`.padEnd(34)}${d.pitr ? " time travel" : ""}${onVm(running, d)}${e?.connections ? `  ${e.connections} conn` : ""}${olderCode(running, d.name)}`,
     );
   }
   if (!dbs.length) log("\nno databases yet — pgtr new <db> --port N");

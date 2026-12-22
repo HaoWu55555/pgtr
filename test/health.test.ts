@@ -14,7 +14,7 @@ const store = await import("../src/store.ts");
 const health = await import("../src/health.ts");
 const journal = await import("../src/journal.ts");
 const { codeRev } = await import("../src/util.ts");
-const { GUEST_REV } = await import("../src/guest.ts");
+const { guestRev } = await import("../src/guest.ts");
 const { backoffMs } = await import("../src/daemon.ts");
 
 const imgDir = join(home, "projects", "p", "images");
@@ -118,11 +118,11 @@ describe("checks", () => {
     const sleepers: ChildProcess[] = [];
     try {
       fake("old");
-      fake("cur", GUEST_REV);
+      fake("cur", guestRev("unkernel"));
       const issues = await health.checks([{ name: "old" }, { name: "cur" }]);
       const stale = issues.filter((i) => i.title.includes("guest code from before an update"));
       assert.equal(stale.length, 1);
-      assert.equal(stale[0]!.title, "old runs guest code from before an update (it changes at the next start)");
+      assert.equal(stale[0]!.title, "old runs guest code from before an update, or not on the chosen backend (it changes at the next start)");
       assert.equal(stale[0]!.fix, "pgtr restart --stale");
     } finally {
       for (const child of sleepers) child.kill();

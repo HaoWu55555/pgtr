@@ -59,14 +59,15 @@ running when you updated pgtr: `pgtr restart <db>` starts it with the new guest 
 
 **After updating pgtr.** `pgtr daemon restart` puts the daemon on the new code without stopping
 any database. Databases that were running keep their old guest until their next start; `status`
-marks them "older code", and `pgtr restart --stale` restarts them all.
+marks them "older code or backend", and `pgtr restart --stale` restarts them all.
 
 **A restore from a dump takes hours.** pgtr found no `pg_restore` 18+ on the Mac and restored inside
 the guest. `brew install libpq` (pgtr finds it in Homebrew's `libpq` even off `PATH`) and run it
 again: a few-hundred-MB dump then takes minutes.
 
 **Heavy queries are slow.** Expected — the CPU is emulated (about 10× on heavy joins). Give the
-database more CPUs: `pgtr db set <db> --cpus 4`.
+database more CPUs: `pgtr db set <db> --cpus 4`. Or run it on the real CPU, in a native VM:
+`pgtr db set <db> --backend vm`.
 
 **The daemon doesn't start at login.** `pgtr daemon on` installs the agent. With a non-default
 `PGTR_HOME`, `daemon on`/`off` refuse to replace an agent that serves another store.

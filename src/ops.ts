@@ -8,7 +8,7 @@ import { rename } from "node:fs/promises";
 
 import { withGuest } from "./build.ts";
 import { daemon, ensureDaemon, quiesce, reloadDaemon } from "./client.ts";
-import { instanceUsing, pgQuery, portTaken, runningInstances } from "./guest.ts";
+import { ensureBackend, instanceUsing, pgQuery, portTaken, runningInstances } from "./guest.ts";
 import { requireSpace } from "./health.ts";
 import {
   type JournalEvent,
@@ -27,6 +27,7 @@ import {
 import { history, restore } from "./pitr.ts";
 import { prune, snapshots } from "./snapshots.ts";
 import {
+  type Backend,
   type Db,
   type ImageMeta,
   IMAGE_REF,
@@ -181,6 +182,7 @@ export const setPinned = async (project: string, name: string, pinned: boolean) 
 export const setDb = async (name: string, change: Partial<Db>, why = "checkout") => {
   const before = readRegistry()[name] ?? fail(`no database '${name}'`);
   if (change.image !== undefined) requireImage(before.project, change.image);
+  if (change.backend) await ensureBackend(change.backend);
   // History kept while time travel was off has a gap no restore could cross, so it starts again.
   if (change.pitr === true && !before.pitr)
     await quiesce(before.project, [change.image ?? before.image], () => clearHistory(before.project, change.image ?? before.image));
@@ -205,12 +207,23 @@ export const requireFreePort = async (port: number, dbs = readRegistry()) => {
   if (await portTaken(port)) fail(`something else listens on :${port} — pick another port (lsof -nP -iTCP:${port} -sTCP:LISTEN shows what)`);
 };
 
-export type NewDb = { name: string; project: string; port: number; image: string; cpus?: number; mem?: number; pgOptions?: string; pitr: boolean };
+export type NewDb = {
+  name: string;
+  project: string;
+  port: number;
+  image: string;
+  cpus?: number;
+  mem?: number;
+  pgOptions?: string;
+  backend?: Backend;
+  pitr: boolean;
+};
 
 /** Registers a database (port checked under the registry lock), starts its journal and tells the daemon. */
 export const addDb = async (o: NewDb) => {
   checkNewName("database", o.name);
   requireImage(o.project, o.image);
+  if (o.backend) await ensureBackend(o.backend);
   await updateRegistry(async (dbs) => {
     if (dbs[o.name]) fail(`database '${o.name}' already exists — pgtr db set to change it`);
     await requireFreePort(o.port, dbs);
