@@ -330,8 +330,8 @@ const report = (results: Result[]) => {
     `\nPostgres in a guest — median of ${base.config.runs} runs, scale ${base.config.scale}, ${base.config.cpus} CPUs, ${base.config.mem} MiB, ${base.host}\n`,
   );
   console.log(lines.join("\n"));
-  if (results.some((r) => JSON.stringify(r.config) !== JSON.stringify({ ...base.config, version: r.version })))
-    console.log("\nnote: the runs used different settings (runs/scale/cpus/mem); compare with care");
+  const settings = (r: Result) => JSON.stringify({ ...r.config, version: "" });
+  if (results.some((r) => settings(r) !== settings(base))) console.log("\nnote: the runs used different settings (runs/scale/cpus/mem); compare with care");
   if (mismatched.length) console.log(`\n!! different query results between versions: ${mismatched.join(", ")}`);
 };
 

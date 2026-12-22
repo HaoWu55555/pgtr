@@ -80,13 +80,14 @@ Start from real data with `pgtr new app-dev --port 5432 --dump prod.dump` (a `pg
 | Idle cost | none — stops itself | an always-on VM | a running server | — |
 | Linux sort order (glibc), like production | yes | yes | no (macOS libc) | yes |
 | Runs without an account or network | yes | yes | yes | no |
-| Speed on heavy queries | **~10× slower** (emulated CPU) | native | native | native + network |
+| Speed on heavy queries | **20–30× slower** (emulated CPU); real CPU with the VM backend | native | native | native + network |
 
 ## Limits, honestly
 
-- **Speed.** The guest's CPU is emulated. Short queries feel normal; heavy joins and sorts are about
-  10× slower than native. Fine for development, not for benchmarking. The native VM backend
-  (`pgtr setup --backend vm`, new) runs on the real CPU; it needs Apple silicon.
+- **Speed.** The guest's CPU is emulated. Short queries feel normal; heavy joins and sorts take
+  20–30× as long as on the real CPU. Fine for development, not for benchmarking. The native VM backend
+  (`pgtr setup --backend vm`, new) runs on the real CPU ([measured](docs/how-it-works.md#speed-of-the-two-backends));
+  it needs Apple silicon.
 - **macOS only**, for now.
 - **Development data only.** Databases listen on 127.0.0.1 with trust authentication.
 - **unkernel is young** (0.x). pgtr pins an exact version.

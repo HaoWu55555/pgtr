@@ -65,7 +65,7 @@ marks them "older code or backend", and `pgtr restart --stale` restarts them all
 the guest. `brew install libpq` (pgtr finds it in Homebrew's `libpq` even off `PATH`) and run it
 again: a few-hundred-MB dump then takes minutes.
 
-**Heavy queries are slow.** Expected — the CPU is emulated (about 10× on heavy joins). Give the
+**Heavy queries are slow.** Expected — the CPU is emulated (20–30× on heavy joins and sorts). Give the
 database more CPUs: `pgtr db set <db> --cpus 4`. Or run it on the real CPU, in a native VM:
 `pgtr db set <db> --backend vm`.
 

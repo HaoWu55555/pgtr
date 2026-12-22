@@ -5,8 +5,8 @@
 - **A second backend: databases on a native VM.** `pgtr setup --backend vm` runs guests on Apple's
   Virtualization.framework, on the real CPU, through [vm-tr](https://github.com/swuecho/vm-tr), instead of
   unkernel's emulated one; `pgtr db set <db> --backend vm` tries it on one database. Same OS layer, images,
-  branches and time travel, and an image moves between the two freely. unkernel stays the default. Apple
-  silicon only.
+  branches and time travel, and an image moves between the two freely. Queries ran 14–47× faster than on unkernel in
+  `bench/pg.ts`, small writes 2.6×. unkernel stays the default. Apple silicon only.
 - **A database's name always means the database.** `pgtr new` names the image after the database, and
   commands took the image: `restore --to-mark` refused, and after a switch `branch`, `reset`, `diff`
   and `restore` worked on the old image. `image:<name>` names the image when both exist.
