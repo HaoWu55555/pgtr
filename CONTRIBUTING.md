@@ -64,6 +64,7 @@ pinned one on the same Mac before bumping `PINNED_UNKERNEL`:
 ```bash
 npm run bench                                                          # the pinned version
 npm run bench -- --unkernel 0.3.0-261130-3ef745b,0.3.0-261207-8a09fc1  # side by side
+PGTR_BACKEND=vm npm run bench                                          # the native VM backend
 npm run bench -- --compare bench/results/<a>.json bench/results/<b>.json
 ```
 

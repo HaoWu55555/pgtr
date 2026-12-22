@@ -153,5 +153,26 @@ pgtr is for development data on your own machine.
 
 The guest's CPU is emulated: every arm64 instruction is translated to WebAssembly, and every memory
 access goes through a software MMU. Short queries are dominated by I/O and feel native; heavy joins
-and sorts are about 10× slower. More guest CPUs (`--cpus`) let Postgres spread heavy queries across
+and sorts take 20–30× as long as on the real CPU. More guest CPUs (`--cpus`) let Postgres spread heavy queries across
 parallel workers, which helps. The [native VM backend](#the-native-vm-backend) has no emulation at all.
+
+### Speed of the two backends
+
+`bench/pg.ts` on an Apple M4 (macOS 26.0, 22 December 2026): 2 guest CPUs, 2 GB of memory, 200,000 orders
+with about 600,000 lines (106 MB), median of three runs.
+
+| | Native VM | unkernel | VM is faster by |
+|---|---|---|---|
+| Join four tables and aggregate | 331 ms | 9.3 s | 28× |
+| Sort all the order lines | 183 ms | 3.7 s | 20× |
+| Exact vector search (20,000 vectors) | 5.2 ms | 242 ms | 47× |
+| CPU math | 71 ms | 1.9 s | 27× |
+| Load the data | 1.8 s | 37 s | 21× |
+| Build the indexes | 0.26 s | 5.5 s | 21× |
+| 2,000 single-row lookups, one by one | 0.32 s | 1.2 s | 3.7× |
+| Small write transactions, 4 clients | 552/s | 211/s | 2.6× |
+| Start a database | 0.9 s | 1.8 s | 2× |
+
+The benchmark's other queries were 14–39× faster on the VM, and both backends returned the same rows. The Mac had
+its usual apps open; a second round gave the VM about the same times and unkernel mostly slower ones.
+Your own numbers will differ: `npm run bench`, and `PGTR_BACKEND=vm npm run bench`, measure them.
