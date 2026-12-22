@@ -173,6 +173,30 @@ describe("ops", () => {
     assert.throws(() => ops.imageOf(P, "missing"), /no image 'missing'/);
   });
 
+  test("a database and an image with one name: the database wins, image:<name> means the image", async () => {
+    // What pgtr new makes, then a restore served on the database.
+    image("app", "app-base", {}, "OLD");
+    image("app-at-1", "app", { via: "restore" }, "SERVED");
+    await registry({ app: { image: "app", pitr: true } });
+    assert.equal(ops.imageOf(P, "app").db?.name, "app");
+    await journal.record("app", { at: iso(3000), kind: "mark", label: "before migrate", image: "app", point: "p1" });
+    const src = ops.restoreSource(P, "app", null, "before migrate");
+    assert.deepEqual([src.db?.name, src.image, src.point?.name], ["app", "app", "p1"]);
+
+    await ops.setDb("app", { image: "app-at-1" }, "restore");
+    assert.deepEqual([ops.imageOf(P, "app").image, ops.imageOf(P, "app").db?.name], ["app-at-1", "app"]);
+    assert.deepEqual(ops.imageOf(P, "image:app"), { image: "app", db: null });
+    assert.throws(() => ops.imageOf(P, "image:nope"), /no image 'nope'/);
+    assert.equal(ops.restoreSource(P, "app", null).image, "app-at-1");
+    assert.equal(ops.restoreSource(P, "app", new Date(Date.now() - 60_000)).image, "app", "it served its first image then");
+    assert.equal(ops.resetPlan(P, "app").image, "app-at-1");
+    await ops.branchImage(P, "app", "from-db");
+    await ops.branchImage(P, "image:app", "from-image");
+    assert.equal(readFileSync(join(imgDir, "from-db.img"), "utf8"), "SERVED");
+    assert.equal(readFileSync(join(imgDir, "from-image.img"), "utf8"), "OLD");
+    assert.deepEqual([store.imageRef(P, "app"), store.imageRef(P, "app-at-1")], ["image:app", "app-at-1"]);
+  });
+
   test("branch copies, journals on the serving database, and refuses clashes", async () => {
     image("main", null);
     await registry({ "app-dev": { image: "main" } });
@@ -303,8 +327,10 @@ describe("ops", () => {
     await registry({ plain: { image: "main" }, tt: { image: "main", pitr: true } });
     await assert.rejects(ops.mark("plain", "x"), /no time travel/);
     await assert.rejects(ops.mark("tt", "x"), /no history yet/);
-    await snaps.takeSnapshot(P, "main", "stop");
-    const newest = await snaps.takeSnapshot(P, "main", "stop");
+    await snaps.takeSnapshot(P, "main", "stop", "000000010000000000000003");
+    const newest = await snaps.takeSnapshot(P, "main", "stop", "000000010000000000000005");
+    // What a clean time-travel stop records.
+    await store.writeMeta(P, "main", { ...store.readMeta(P, "main"), baselineRedo: newest.redo });
     const m = await ops.mark("tt", "  before backfill ");
     assert.deepEqual([m.label, m.point, m.snapshot], ["before backfill", null, newest.name]);
     await assert.rejects(ops.mark("tt", "   "), /needs a label/);

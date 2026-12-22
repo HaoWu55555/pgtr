@@ -56,7 +56,8 @@ pgtr mark app-dev "before backfill"
 
 On a running database a mark is a Postgres restore point — restoring to it is exact to the
 transaction. On a stopped database the mark points at its newest snapshot, which is exactly its
-state, without waking it.
+state, without waking it. If it didn't stop cleanly (a crash, a reboot), that snapshot may be behind, so
+pgtr starts the database and marks it running.
 
 Two marks may share a label; `--to-mark` picks the newest. The browser view picks the exact one you
 click.

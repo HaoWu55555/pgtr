@@ -2,7 +2,8 @@
 
 `pgtr <command> [options]`. Every command takes `--project <name>` (see
 [Projects](getting-started.md#projects)) and `--help`. Where a command takes `<db|img>`, a database
-name means the image it serves.
+name means the image it serves. When an image has the same name as a database (`pgtr new` makes them
+so), `image:<name>` means the image: `pgtr branch old --from image:app-dev`.
 
 ## Start here
 

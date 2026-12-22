@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -146,6 +146,21 @@ describe("routes", () => {
     const res = await post("/api/back", { db: "t-dev" });
     assert.equal(res.status, 400);
     assert.match(((await res.json()) as { error: string }).error, /nothing to go back to/);
+  });
+  test("the page's branch and reset mean the image, also when a database has its name", async () => {
+    const registry = join(home, "dbs.json");
+    const before = readFileSync(registry, "utf8");
+    writeFileSync(join(images, "twin.img"), "TWIN");
+    writeFileSync(join(images, "twin.json"), meta("base"));
+    writeFileSync(registry, JSON.stringify({ twin: { name: "twin", project: "t", port: 25997, internal: 39997, image: "work", pitr: false } }));
+    try {
+      assert.equal((await post("/api/branch", { project: "t", from: "twin", name: "twin-copy" })).status, 200);
+      assert.equal(readFileSync(join(images, "twin-copy.img"), "utf8"), "TWIN");
+      assert.deepEqual(await (await post("/api/reset", { project: "t", image: "twin" })).json(), { image: "twin", parent: "base" });
+    } finally {
+      writeFileSync(registry, before);
+      for (const n of ["twin", "twin-copy"]) for (const ext of ["img", "json"]) rmSync(join(images, `${n}.${ext}`), { force: true });
+    }
   });
   test("a mark on a stopped database with no snapshot is refused", async () => {
     const res = await post("/api/mark", { db: "t-dev", label: "x" });

@@ -29,6 +29,7 @@ import { prune, snapshots } from "./snapshots.ts";
 import {
   type Db,
   type ImageMeta,
+  IMAGE_REF,
   checkNewName,
   clearHistory,
   copyImage,
@@ -51,12 +52,24 @@ const now = () => new Date().toISOString();
 /** The databases in `project` serving `image` right now. */
 const servers = (project: string, image: string) => Object.values(readRegistry()).filter((d) => d.project === project && d.image === image);
 
-/** A database in this project or an image name → the image (and the database serving it, if any). */
+/**
+ * What a name in a command means: a database of this project, so the image it serves now, else an
+ * image. The database wins when both have the name (`pgtr new` gives them the same one, and they part
+ * at the first switch); `image:<name>` always means the image.
+ */
 export const imageOf = (project: string, name: string): { image: string; db: Db | null } => {
+  if (name.startsWith(IMAGE_REF)) {
+    const image = name.slice(IMAGE_REF.length);
+    requireImage(project, image);
+    return { image, db: null };
+  }
   const db = readRegistry()[name];
-  if (db && db.project === project && !hasImage(project, name)) return { image: db.image, db };
+  if (db && db.project === project) {
+    requireImage(project, db.image);
+    return { image: db.image, db };
+  }
   requireImage(project, name);
-  return { image: name, db: db?.project === project && db.image === name ? db : null };
+  return { image: name, db: null };
 };
 
 export const urlOf = (db: Db) => {
@@ -185,6 +198,13 @@ export const setDb = async (name: string, change: Partial<Db>, why = "checkout")
   return after;
 };
 
+/** Fails when a database or anything else on the Mac has the port. */
+export const requireFreePort = async (port: number, dbs = readRegistry()) => {
+  const other = Object.values(dbs).find((d) => d.port === port);
+  if (other) fail(`:${port} is already ${other.name}'s port`);
+  if (await portTaken(port)) fail(`something else listens on :${port} — pick another port (lsof -nP -iTCP:${port} -sTCP:LISTEN shows what)`);
+};
+
 export type NewDb = { name: string; project: string; port: number; image: string; cpus?: number; mem?: number; pgOptions?: string; pitr: boolean };
 
 /** Registers a database (port checked under the registry lock), starts its journal and tells the daemon. */
@@ -193,9 +213,7 @@ export const addDb = async (o: NewDb) => {
   requireImage(o.project, o.image);
   await updateRegistry(async (dbs) => {
     if (dbs[o.name]) fail(`database '${o.name}' already exists — pgtr db set to change it`);
-    const other = Object.values(dbs).find((d) => d.port === o.port);
-    if (other) fail(`:${o.port} is already ${other.name}'s port`);
-    if (await portTaken(o.port)) fail(`something else listens on :${o.port} — pick another port (lsof -nP -iTCP:${o.port} -sTCP:LISTEN shows what)`);
+    await requireFreePort(o.port, dbs);
     dbs[o.name] = { ...o, internal: await freeInternalPort(dbs, portTaken) };
   });
   // A name used before starts a fresh journal: the old one described another database.
@@ -216,21 +234,39 @@ export const serveBack = async (name: string) => {
 };
 
 /**
- * Marks a moment. A running database gets a Postgres restore point (restoring to it is exact); a
- * stopped one's state is its newest snapshot, so the mark points at that.
+ * The newest snapshot, if the image is still exactly that. Any start clears `baselineRedo` and only a
+ * clean time-travel stop sets it, so after a crash or a reboot this is null: the image holds commits
+ * the snapshot doesn't.
+ */
+const currentSnapshot = (project: string, image: string) => {
+  const newest = snapshots(project, image).at(-1);
+  return newest?.redo && newest.redo === readMeta(project, image).baselineRedo ? newest : null;
+};
+
+/**
+ * Marks a moment. A running database gets a Postgres restore point (restoring to it is exact). A
+ * cleanly stopped one's state is its newest snapshot, so the mark points at that; one that didn't stop
+ * cleanly is started, so the mark covers what it committed since.
  */
 export const mark = async (name: string, label: string) => {
   const db = requireDb(name);
   if (!db.pitr) fail(`${name} has no time travel — pgtr db set ${name} --pitr`);
   if (!label.trim()) fail("a mark needs a label");
-  const live = await instanceUsing(db.project, db.image);
+  let live = await instanceUsing(db.project, db.image);
+  const snap = live ? null : currentSnapshot(db.project, db.image);
+  if (!live && !snap) {
+    if (!snapshots(db.project, db.image).length) fail(`${name} has no history yet — it gets one at its first start`);
+    await ensureDaemon();
+    await daemon(`/warm?id=${name}`);
+    live = await instanceUsing(db.project, db.image);
+  }
   let event: Extract<JournalEvent, { kind: "mark" }>;
   if (live?.pitr) {
     const point = `pgtr-${stamp(new Date())}-${Math.random().toString(36).slice(2, 6)}`;
     const [row] = await pgQuery<{ lsn: string }>(live.port, live.user, "postgres", `select pg_create_restore_point('${point}')::text as lsn`);
     event = { at: now(), kind: "mark", label: label.trim(), image: db.image, point, lsn: row?.lsn };
   } else {
-    const snap = snapshots(db.project, db.image).at(-1) ?? fail(`${name} has no history yet — it gets one at its first start`);
+    if (!snap) return fail(`${name} isn't running with time travel, so it can't be marked — pgtr up ${name}, then try again`);
     event = { at: now(), kind: "mark", label: label.trim(), image: db.image, point: null, snapshot: snap.name };
   }
   await record(name, event);
@@ -359,7 +395,7 @@ export const restoreTo = async (project: string, sourceName: string, target: Dat
 /** What a restore to a moment or a mark starts from: the image served then, and the exact point. */
 export const restoreSource = (project: string, sourceName: string, target: Date | null, markQuery?: string) => {
   const reg = readRegistry()[sourceName];
-  const db = reg && reg.project === project && !hasImage(project, sourceName) ? reg : null;
+  const db = reg && reg.project === project ? reg : null;
   if (target && target.getTime() > Date.now()) fail("that's in the future");
   let image: string;
   let point: { name: string; at: Date } | undefined;

@@ -25,7 +25,7 @@ import { retentionMs } from "./snapshots.ts";
 import { DAEMON_LOG, DAEMON_SOCK, type Db, portRetrySec, readRegistry } from "./store.ts";
 import { leftovers, sweep } from "./health.ts";
 import { startUi } from "./ui/server.ts";
-import { codeRev, localTime } from "./util.ts";
+import { codeRev, isAlive, localTime } from "./util.ts";
 
 type State = "stopped" | "starting" | "running" | "stopping" | "paused";
 type Waiter = { resolve: () => void; reject: (error: Error) => void };
@@ -33,6 +33,8 @@ type Waiter = { resolve: () => void; reject: (error: Error) => void };
 type Endpoint = {
   db: Db;
   state: State;
+  /** The running guest's process, to notice when it dies on its own. */
+  pid: number | null;
   pipes: Set<Pipe>;
   busy: Promise<void> | null;
   waiters: Waiter[];
@@ -106,6 +108,19 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
     }
   };
 
+  /**
+   * A guest that died on its own (a crash, killed for memory) leaves its database stopped, so the next
+   * connection starts it again. Its connections close by themselves, with its end of them.
+   */
+  const noticeDeath = (ep: Endpoint) => {
+    if (ep.state !== "running" || !ep.pid || isAlive(ep.pid)) return;
+    say(`${ep.db.name}  its guest died (pid ${ep.pid}) — the next connection starts it again`);
+    ep.state = "stopped";
+    ep.pid = null;
+    if (ep.idle) clearTimeout(ep.idle);
+    ep.idle = null;
+  };
+
   const armIdle = (ep: Endpoint) => {
     if (ep.idle) clearTimeout(ep.idle);
     ep.idle = null;
@@ -120,6 +135,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
   const ensureRunning = async (ep: Endpoint, force = false): Promise<void> => {
     for (;;) {
       if (ep.gone) throw new Error(`${ep.db.name} was removed`);
+      noticeDeath(ep);
       if (ep.state === "running") return;
       if (ep.state === "paused") {
         await new Promise<void>((resolve, reject) => ep.waiters.push({ resolve, reject }));
@@ -150,8 +166,9 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
         pitr: db.pitr,
         quiet: true,
       }).then(
-        () => {
+        ({ pid }) => {
           ep.state = "running";
+          ep.pid = pid;
           ep.busy = null;
           ep.failures = 0;
           ep.lastError = null;
@@ -179,6 +196,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
 
   const stopEndpoint = async (ep: Endpoint, why: string): Promise<void> => {
     if (ep.state === "starting" || ep.state === "stopping") await ep.busy?.catch(() => {});
+    noticeDeath(ep);
     if (ep.state !== "running" && ep.state !== "paused") return;
     const pausing = ep.state === "paused";
     if (ep.idle) clearTimeout(ep.idle);
@@ -354,6 +372,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
       const fresh: Endpoint = {
         db,
         state: "stopped",
+        pid: null,
         pipes: new Set(),
         busy: null,
         waiters: [],
@@ -371,6 +390,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
       const live = await readInstance(db.name);
       if (live && adoptable(live, db)) {
         fresh.state = "running";
+        fresh.pid = live.pid;
         say(`${db.name}  adopted running guest (pid ${live.pid})`);
       } else if (live) {
         say(`${db.name}  restarting its guest behind the daemon (was on :${live.port})`);
@@ -382,8 +402,13 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
     }
   };
 
-  const status = (): EndpointStatus[] =>
-    [...endpoints.values()].map((ep) => ({
+  const noticeDeaths = () => {
+    for (const ep of endpoints.values()) noticeDeath(ep);
+  };
+
+  const status = (): EndpointStatus[] => {
+    noticeDeaths();
+    return [...endpoints.values()].map((ep) => ({
       ...ep.db,
       state: ep.state,
       connections: ep.pipes.size,
@@ -392,6 +417,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
       lastError: ep.lastError,
       retryIn: Math.max(0, ep.retryAt - Date.now()),
     }));
+  };
 
   const shutdown = async (stopGuests: boolean) => {
     for (const ep of endpoints.values()) {
@@ -485,6 +511,7 @@ export const runDaemon = async ({ only, idleMin }: { only: Set<string> | null; i
   void upkeep();
   setInterval(() => void upkeep(), 3_600_000).unref();
   setInterval(() => void retryPorts(), portRetrySec() * 1000).unref();
+  setInterval(noticeDeaths, 5_000).unref();
 
   // launchd's stop and Ctrl-C leave guests running; a restarted daemon adopts them.
   process.on("SIGTERM", () => void shutdown(false));

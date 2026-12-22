@@ -9,7 +9,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { SDK, UNKERNEL_VERSION, findNode, readInstance, runningInstances, staleGuest } from "./guest.ts";
-import { DAEMON_SOCK, OS_LAYER, PKG, RUNS, STORE, hasImage, imageNames, imagesDir, portRetrySec, projects, readMeta, readRegistry } from "./store.ts";
+import { DAEMON_SOCK, OS_LAYER, PKG, RUNS, STORE, hasImage, imageNames, imageRef, imagesDir, portRetrySec, projects, readMeta, readRegistry } from "./store.ts";
 import { codeRev, fail, isAlive } from "./util.ts";
 
 // --- Leftovers -----------------------------------------------------------------
@@ -44,6 +44,7 @@ export const leftovers = async (): Promise<Leftover[]> => {
     for (const file of readdirSync(dir)) {
       const path = join(dir, file);
       if (file.endsWith(".img.lock") && !isAlive(pidIn(path))) out.push({ path, what: "lock of a restore that's no longer running" });
+      if (file.endsWith(".img.starting") && !isAlive(pidIn(path))) out.push({ path, what: "lock of a guest start that's no longer running" });
       const building = /^(.+\.building)\.(img|json)$/.exec(file);
       if (building && !open.has(`${p}/${building[1]}`) && age(path) > STALE_BUILD_MS)
         out.push({ path, what: "half-made image of an interrupted build, reset or restore" });
@@ -164,7 +165,7 @@ export const checks = async (
         issues.push({
           level: "warn",
           title: `${p}/${image}: the sort order changed under ${drift.join(", ")} (a newer glibc in the OS layer) — text indexes may be out of order`,
-          fix: `pgtr reindex ${image}${p === "default" ? "" : ` --project ${p}`}`,
+          fix: `pgtr reindex ${imageRef(p, image)}${p === "default" ? "" : ` --project ${p}`}`,
         });
     }
 
