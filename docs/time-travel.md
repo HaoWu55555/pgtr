@@ -5,6 +5,8 @@ of the last three days**, or exactly to a **mark** you set. A restore always mak
 the database keeps running untouched until you choose to serve the restored copy, and you can always
 switch back.
 
+To try it first on a throwaway database, one step at a time: `pgtr tutorial`.
+
 ## Undo a migration
 
 ```bash

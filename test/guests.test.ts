@@ -298,6 +298,17 @@ describe("real guests", {
     assert.equal((await sql<{ n: number }>("select count(*)::int n from moved"))[0]!.n, 3);
   });
 
+  test("the tutorial runs through, and leaves nothing behind", { timeout: 600_000 }, async () => {
+    const before = await pgtr("dbs", "--all", "--json");
+    const out = await pgtr("tutorial", "--yes"); // it checks the data after each step itself
+    assert.match(out, /-.*email text NOT NULL[\s\S]*5\/6 [\s\S]*6\/6 [\s\S]*nothing of the tutorial is left/);
+    assert.deepEqual(
+      (JSON.parse(await pgtr("dbs", "--all", "--json")) as { name: string }[]).map((d) => d.name),
+      (JSON.parse(before) as { name: string }[]).map((d) => d.name),
+    );
+    assert.ok(!existsSync(join(home, "projects", "pgtr-tutorial")));
+  });
+
   test("a guest reaches the Mac's 127.0.0.1 as 10.0.2.2, whole streams included", async () => {
     const { guestExec } = await import("../src/guest.ts");
     const server = net.createServer({ allowHalfOpen: true }, (c) => {

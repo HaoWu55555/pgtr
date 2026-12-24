@@ -78,6 +78,14 @@ describe("cli", () => {
     assert.match(r.out, /base[\s\S]*└ work/);
     assert.match(r.out, /t-dev :25998/);
   });
+  test("the tutorial needs a terminal or --yes, and says when there's nothing to clean", async () => {
+    const r = await pgtr("tutorial");
+    assert.equal(r.code, 1);
+    assert.match(r.err, /run it in a terminal, or with --yes/);
+    assert.match((await pgtr("tutorial", "--yes")).err, /run pgtr setup once/);
+    assert.match((await pgtr("tutorial", "clean")).out, /nothing left/);
+    assert.match((await pgtr("tutorial", "nope")).err, /usage: pgtr tutorial/);
+  });
   test("deleting without a terminal needs --yes", async () => {
     image("spare", "base");
     const r = await pgtr("rm", "spare");
