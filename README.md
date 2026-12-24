@@ -27,6 +27,7 @@ npm ci
 npm link                                   # puts `pgtr` on your PATH (or run ./src/cli.ts)
 
 pgtr setup                                 # once: builds the Linux + Postgres 18 layer, 2–3 min
+pgtr tutorial                              # optional: try time travel on a throwaway database
 pgtr new app-dev --port 5432 --user app --db app
 psql postgresql://app@127.0.0.1:5432/app   # starts on connect
 ```

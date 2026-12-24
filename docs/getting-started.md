@@ -28,6 +28,15 @@ only step that needs the network.
   Mac's `127.0.0.1` seen from a guest).
 - `pgtr doctor` checks that everything is in place.
 
+## Try time travel
+
+```bash
+pgtr tutorial
+```
+
+A guided run on a small throwaway database: mark, break it, restore to the mark, restore to a second,
+and undo the undo. It shows each command and runs it for real, and offers to delete everything at the end.
+
 ## Your first database
 
 ```bash

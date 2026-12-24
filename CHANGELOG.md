@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`pgtr tutorial`** walks through time travel on a real throwaway database: mark, a bad migration, diff,
+  restore to the mark and to a second, and going back.
 - **A second backend: databases on a native VM.** `pgtr setup --backend vm` runs guests on Apple's
   Virtualization.framework, on the real CPU, through [vm-tr](https://github.com/swuecho/vm-tr), instead of
   unkernel's emulated one; `pgtr db set <db> --backend vm` tries it on one database. Same OS layer, images,

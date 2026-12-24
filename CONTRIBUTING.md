@@ -93,6 +93,7 @@ Close heavy apps first: the numbers are only comparable from the same machine in
 | `src/pitr.ts` | `history`, `restore` |
 | `src/journal.ts` | each database's journal: history across images, marks |
 | `src/diff.ts` | `diff` |
+| `src/tutorial.ts` | `tutorial`: time travel on a throwaway database |
 | `src/daemon.ts`, `src/client.ts` | the daemon and talking to it |
 | `src/ops.ts` | the actions the CLI and the browser view share |
 | `src/health.ts` | leftovers, the disk floor, the checks behind `doctor` |

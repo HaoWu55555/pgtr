@@ -35,6 +35,7 @@ import {
   requireImage,
   updateRegistry,
 } from "./store.ts";
+import { cleanTutorial, tutorial } from "./tutorial.ts";
 import { UserError, ago, codeRev, confirm, fail, haltIfInterrupted, localTime, log, parseTime, run, runInterruptCleanups } from "./util.ts";
 
 const HELP = `
@@ -45,6 +46,8 @@ Start here
              [--backend vm|unkernel]                     what runs databases by default (unkernel; vm: a native VM)
   pgtr new <db> --port N [--dump <file> | --url <postgres://…> | --from <img>] [--user U --db D] [--no-pitr] [--backend …]
                                                          a database, running, with time travel on
+  pgtr tutorial [--yes]                                  time travel, tried out on a throwaway database;
+                                                         tutorial clean deletes what one left
   pgtr status                                            the daemon, every database, disk, problems
 
 Images (per project: --project, PGTR_PROJECT, or pgtr.json)
@@ -408,6 +411,11 @@ const main = async () => {
       return log(`  it stops after ${process.env.PGTR_IDLE_MIN ?? 15} idle minutes and wakes on the next connection · pgtr ui to see it`);
     }
 
+    case "tutorial":
+      if (sub === "clean") return cleanTutorial(!!values.yes);
+      if (sub) fail("usage: pgtr tutorial [--yes] · pgtr tutorial clean [--yes]");
+      return tutorial(!!values.yes);
+
     case "status":
       return cmdStatus();
 
@@ -643,6 +651,7 @@ const printDbHistory = async (name: string) => {
 const COMMANDS = [
   "setup",
   "new",
+  "tutorial",
   "status",
   "image",
   "images",
@@ -683,6 +692,7 @@ _pgtr() {
     url|up|down|restart|mark) compadd -- $(pgtr _complete dbs) ;;
     history|restore|diff|reindex) compadd -- $(pgtr _complete dbs) $(pgtr _complete images) ;;
     rm|pin|unpin|run|branch|reset) compadd -- $(pgtr _complete images) $(pgtr _complete dbs) ;;
+    tutorial) compadd -- clean ;;
     completion) compadd -- zsh ;;
   esac
 }

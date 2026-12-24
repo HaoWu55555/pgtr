@@ -11,6 +11,7 @@ so), `image:<name>` means the image: `pgtr branch old --from image:app-dev`.
 |---|---|
 | `setup [--rebuild] [--packages "<apt packages>"] [--backend vm\|unkernel]` | Install the pinned unkernel and build the OS layer (Debian 13 + PostgreSQL 18 + pgvector). `--rebuild` makes it again; `--packages` adds apt packages. `--backend` sets what runs databases by default, and installs vm-tr for `vm` (see [How it works](how-it-works.md#the-native-vm-backend)). |
 | `new <db> --port N [--dump <file> \| --url <uri> \| --from <img>] [--user U] [--db D] [--no-pitr]` | A running database with time travel, in one step. Keeps `<db>-base` as its starting point (except with `--from`). User and database default to `postgres`. |
+| `tutorial [--yes]` | Time travel tried out step by step on a real throwaway database, in a project of its own (`pgtr-tutorial`); it offers to delete everything at the end. `--yes` runs it through without asking and deletes its data. `tutorial clean` deletes what one left. |
 | `status` | The daemon, every database (port, state, image, connections), free space and a count of problems. |
 | `doctor [--fix]` | Every problem, worst first, with the command that fixes it; exits 1 if any is an error. `--fix` removes leftovers of interrupted runs. |
 | `ui` | Open the browser view. |
