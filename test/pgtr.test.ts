@@ -49,11 +49,17 @@ describe("pickSnapshot", () => {
 describe("prunePlan", () => {
   const day = 86_400_000;
   const snaps = [snap("2026-11-25T12:00:00Z"), snap("2026-11-28T12:00:00Z"), snap("2026-12-01T12:00:00Z")];
-  test("drops snapshots past retention", () => {
+  test("drops snapshots past retention, but not the one the window's start restores from", () => {
     assert.deepEqual(
       prunePlan(snaps, now.getTime(), 3 * day).map((s) => s.takenAt),
-      ["2026-11-25T12:00:00Z", "2026-11-28T12:00:00Z"],
+      ["2026-11-25T12:00:00Z"],
     );
+  });
+  test("work since a long-idle start stays restorable after the next stop", () => {
+    const idle = [snap("2026-11-24T18:00:00Z"), snap("2026-12-02T12:00:00Z")];
+    const gone = prunePlan(idle, now.getTime(), 3 * day);
+    const kept = idle.filter((s) => !gone.includes(s));
+    assert.equal(pickSnapshot(kept, new Date("2026-12-02T10:00:00Z"))?.takenAt, "2026-11-24T18:00:00Z");
   });
   test("always keeps the newest snapshot", () => {
     assert.deepEqual(

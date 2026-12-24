@@ -13,7 +13,7 @@ import { stamp } from "./util.ts";
 /** `redo`: the first WAL segment recovery from this snapshot reads (pg_controldata's REDO file). */
 export type Snapshot = { name: string; path: string; takenAt: string; reason: string; redo?: string };
 
-/** How long snapshots and WAL are kept (PGTR_PITR_DAYS, default 3); the newest snapshot always stays. */
+/** How far back a restore can go (PGTR_PITR_DAYS, default 3); see prunePlan for the snapshots that takes. */
 export const retentionMs = () => Number(process.env.PGTR_PITR_DAYS ?? 3) * 86_400_000;
 
 export const snapshots = (project: string, image: string): Snapshot[] => {
@@ -45,8 +45,12 @@ export const takeSnapshot = async (project: string, image: string, reason: strin
   return { name, path, ...snapshot };
 };
 
-/** Which snapshots fall out of the retention window; the newest always stays. */
-export const prunePlan = (snaps: Snapshot[], now: number, keepMs: number): Snapshot[] => snaps.slice(0, -1).filter((s) => Date.parse(s.takenAt) < now - keepMs);
+/**
+ * Which snapshots no moment in the retention window needs. A restore starts from a snapshot taken
+ * before its moment, so the newest one from before the window stays: the window's start replays from it.
+ */
+export const prunePlan = (snaps: Snapshot[], now: number, keepMs: number): Snapshot[] =>
+  snaps.filter((s) => Date.parse(s.takenAt) <= now - keepMs).slice(0, -1);
 
 /**
  * Drops snapshots past the retention. The WAL they needed goes at the image's next start, when the

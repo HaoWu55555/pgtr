@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -247,6 +247,30 @@ describe("real guests", {
     await sql("delete from t");
     await pgtr("restore", "quick", "--to-mark", "after crash", "--as", "undone-2", "--checkout");
     assert.equal(await rows(), 7);
+  });
+
+  test("work after more idle days than the window is restorable once the database stops again", { timeout: 300_000 }, async () => {
+    const { pgQuery } = await import("../src/guest.ts");
+    const at = await freePort();
+    const sql = <T>(s: string) => pgQuery<T>(at, "dev", "devdb", s, 60);
+    await pgtr("new", "idle", "--port", String(at), "--from", "quick-base");
+    await sql("create table w (id int)");
+    await pgtr("down", "idle");
+    const dir = join(home, "projects", "it", "snapshots", "idle");
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+      const meta = JSON.parse(readFileSync(join(dir, f), "utf8")) as { takenAt: string };
+      writeFileSync(join(dir, f), JSON.stringify({ ...meta, takenAt: new Date(Date.parse(meta.takenAt) - 10 * 86_400_000).toISOString() }));
+    }
+    await sql("insert into w select generate_series(1, 5)");
+    await sleep(1500);
+    const then = new Date().toISOString();
+    await sleep(1500);
+    await sql("delete from w");
+    await pgtr("down", "idle"); // prunes snapshots
+    await pgtr("up", "idle"); // prunes the WAL
+    await pgtr("restore", "idle", "--to", then, "--as", "idle-then", "--checkout");
+    assert.equal((await sql<{ n: number }>("select count(*)::int n from w"))[0]!.n, 5);
+    await pgtr("down", "idle");
   });
 
   test("a database moves to the other backend and back, with its data, changes to / and history", { timeout: 300_000 }, async (t) => {
