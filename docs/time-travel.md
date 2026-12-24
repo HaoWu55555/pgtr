@@ -95,8 +95,9 @@ image. See [How it works](how-it-works.md#time-travel) for the details.
 ## Retention and disk use
 
 - History is kept for **3 days** (`PGTR_PITR_DAYS`). Older snapshots are pruned at each new snapshot
-  and by `pgtr gc`, always keeping the newest; the WAL they needed is removed at the image's next
-  start.
+  and by `pgtr gc`, except the newest of them: the oldest moments you can go back to are replayed
+  from it, so history can reach further back than 3 days. The WAL the pruned ones needed is removed
+  at the image's next start.
 - Archived WAL is small: a 16 MB segment is usually a few KB to a few MB gzipped. Heavy writes (a
   big backfill) archive roughly 1.5–2× the data they write.
 - The WAL disk is a sparse file. It only grows on the Mac (pruned space is reused inside it), so it

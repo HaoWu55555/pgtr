@@ -10,6 +10,9 @@
 - **A database's name always means the database.** `pgtr new` names the image after the database, and
   commands took the image: `restore --to-mark` refused, and after a switch `branch`, `reset`, `diff`
   and `restore` worked on the old image. `image:<name>` names the image when both exist.
+- **Time travel keeps its whole window.** Pruning deleted the last snapshot from before the 3 days, which
+  the window's first stretch is restored from. A database woken after a few idle days lost everything
+  up to its next stop.
 - **A crashed guest is noticed**, and the next connection (or `pgtr up`) starts it again, instead of
   the database staying "running" and dropping every connection.
 - **An image is never open in two guests**, also when two databases serving it wake at once.
