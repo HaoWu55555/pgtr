@@ -24,6 +24,9 @@
 - **Ctrl-C works while a guest is booting.** `pgtr run` (and anything else with a throwaway guest) waited
   for its command to end, or 150 s, because the booting guest deleted the request to stop.
 - **`PGTR_INTERNAL_PORT`** moves the ports the daemon reaches its guests on, for two stores in use at once.
+- **Node 24 or newer runs pgtr**, not only its guests; on Node 22 or 23, pgtr says so and stops.
+  The guests use the same Node unless `PGTR_NODE` names another, and pgtr no longer searches nvm or
+  Homebrew for one.
 
 ## 0.3.0 — 2026-12-19
 

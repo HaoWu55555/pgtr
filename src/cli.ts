@@ -744,6 +744,14 @@ const cmdGc = async (project: string, older: string, yes: boolean) => {
   log(yes ? `\ndeleted ${stale.length} image(s)` : `\n${stale.length} image(s) to clean up. --yes deletes them (permanently).`);
 };
 
+/** package.json's engines only makes npm warn; this says it plainly. A Node before 22.18 can't run a .ts file, so it never gets here. */
+const NODE_MAJOR = Number(process.versions.node.split(".")[0]);
+
+if (import.meta.main && NODE_MAJOR < 24) {
+  console.error(`pgtr needs Node 24 or newer; this is Node ${process.version} (${process.execPath})`);
+  process.exit(1);
+}
+
 if (import.meta.main)
   await main().catch(async (error: unknown) => {
     await haltIfInterrupted();

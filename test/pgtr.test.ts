@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 
+import { findNode } from "../src/guest.ts";
 import { pgTimestamp, pickSnapshot } from "../src/pitr.ts";
 import { type Snapshot, prunePlan } from "../src/snapshots.ts";
 import { type Db, freeInternalPort } from "../src/store.ts";
@@ -119,4 +123,28 @@ test("toolMajor reads a client tool's major version", async () => {
   assert.equal(toolMajor("pg_restore (PostgreSQL) 18.1"), 18);
   assert.equal(toolMajor("pg_dump (PostgreSQL) 16.4 (Homebrew)"), 16);
   assert.equal(toolMajor(""), 0);
+});
+
+test("the guests run on this Node, or on PGTR_NODE when that is Node 24 or newer", async () => {
+  const { PGTR_NODE, UNKERNEL_NODE } = process.env;
+  const dir = mkdtempSync(join(tmpdir(), "pgtr-node-"));
+  const old = join(dir, "node");
+  writeFileSync(old, "#!/bin/sh\necho v22.23.2\n");
+  chmodSync(old, 0o755);
+  try {
+    delete process.env.PGTR_NODE;
+    delete process.env.UNKERNEL_NODE;
+    assert.equal((await findNode())[0], process.execPath);
+    process.env.UNKERNEL_NODE = old;
+    await assert.rejects(findNode(), /UNKERNEL_NODE is .*Node v22\.23\.2/);
+    process.env.PGTR_NODE = process.execPath;
+    assert.equal((await findNode())[0], process.execPath);
+    process.env.PGTR_NODE = join(dir, "none");
+    await assert.rejects(findNode(), /PGTR_NODE is .*doesn't run/);
+  } finally {
+    for (const [name, value] of Object.entries({ PGTR_NODE, UNKERNEL_NODE }))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
