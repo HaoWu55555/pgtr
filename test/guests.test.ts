@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -89,8 +89,12 @@ describe("real guests", {
   after(async () => {
     await pgtr("daemon", "status").catch(() => "");
     const { daemon } = await import("../src/client.ts");
+    const { DAEMON_SOCK } = await import("../src/store.ts");
     await daemon("/shutdown?guests=stop").catch(() => {});
-    await sleep(3000);
+    // The daemon removes its socket once every guest is stopped. It needs the store until then.
+    for (const end = Date.now() + 60_000; existsSync(DAEMON_SOCK) && Date.now() < end; ) await sleep(200);
+    // Gigabytes of images: left behind, a few dozen runs fill a disk. Retried, as a guest may still be writing.
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   });
 
   test("build an empty image, then one with a table", { timeout: 180_000 }, async () => {
