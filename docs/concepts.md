@@ -27,7 +27,8 @@ boots it in a throwaway guest for one command.
 
 ## Databases
 
-A database is a name, a port on your Mac and the image behind it, recorded in `~/.pgtr/dbs.json`:
+A database is a name, a port on your Mac (1024 to 65535) and the image behind it, recorded in
+`~/.pgtr/dbs.json`:
 
 ```bash
 pgtr db add app-dev --port 5432 --image main --pitr

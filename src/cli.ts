@@ -382,8 +382,7 @@ const main = async () => {
 
     case "new": {
       const name = checkNewName("database", arg("db"));
-      const port = Number(values.port ?? fail("usage: pgtr new <db> --port N …"));
-      if (!Number.isInteger(port) || port < 1 || port > 65535) fail("--port takes a port number");
+      const port = ops.checkPort(Number(values.port ?? fail("usage: pgtr new <db> --port N …")));
       if (readRegistry()[name]) fail(`database '${name}' already exists — pgtr status lists them`);
       if (hasImage(project, name)) fail(`image '${name}' already exists — pick another name, or pgtr db add ${name} --port ${port} --image ${name}`);
       // Before the import, which can take many minutes; addDb checks again under the registry lock.

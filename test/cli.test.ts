@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -178,6 +178,20 @@ describe("cli", () => {
       await new Promise((r) => holder.close(r));
     }
     assert.ok(!existsSync(join(images, "z.img")), "no image is left to block the next try");
+  });
+  test("new, db add and db set refuse a port the daemon can't listen on", async () => {
+    const before = readFileSync(join(home, "dbs.json"), "utf8");
+    for (const port of ["80", "1023", "65536", "70000"])
+      for (const args of [
+        ["new", "z", "--from", "base"],
+        ["db", "add", "z", "--image", "base"],
+        ["db", "set", "plain"],
+      ]) {
+        const r = await pgtr(...args, "--port", port);
+        assert.equal(r.code, 1, `${args.join(" ")} --port ${port}`);
+        assert.match(r.err, /--port takes a port number from 1024 to 65535/);
+      }
+    assert.equal(readFileSync(join(home, "dbs.json"), "utf8"), before, "nothing was registered or changed");
   });
   test("completion for zsh, and the names it asks for", async () => {
     assert.match((await pgtr("completion", "zsh")).out, /compdef _pgtr pgtr/);
