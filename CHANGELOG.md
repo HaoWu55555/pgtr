@@ -21,6 +21,8 @@
 - **A mark after an unclean stop is exact**: it starts the database rather than pointing at the last
   clean stop's snapshot.
 - **`pgtr new` checks its port first**, not after the import.
+- **Ports are 1024 to 65535 everywhere.** `db set --port` saved one above 65535, which the daemon can't listen
+  on, and all three commands took ports below 1024, which macOS keeps for root.
 - **Ctrl-C works while a guest is booting.** `pgtr run` (and anything else with a throwaway guest) waited
   for its command to end, or 150 s, because the booting guest deleted the request to stop.
 - **`PGTR_INTERNAL_PORT`** moves the ports the daemon reaches its guests on, for two stores in use at once.

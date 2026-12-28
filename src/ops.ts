@@ -181,6 +181,7 @@ export const setPinned = async (project: string, name: string, pinned: boolean) 
 /** `why` goes in the journal when the image changes: checkout, restore, back, … */
 export const setDb = async (name: string, change: Partial<Db>, why = "checkout") => {
   const before = readRegistry()[name] ?? fail(`no database '${name}'`);
+  if (change.port !== undefined) checkPort(change.port);
   if (change.image !== undefined) requireImage(before.project, change.image);
   if (change.backend) await ensureBackend(change.backend);
   // History kept while time travel was off has a gap no restore could cross, so it starts again.
@@ -200,8 +201,13 @@ export const setDb = async (name: string, change: Partial<Db>, why = "checkout")
   return after;
 };
 
-/** Fails when a database or anything else on the Mac has the port. */
+/** A port the daemon can listen on: macOS keeps those below 1024 on 127.0.0.1 for root. */
+export const checkPort = (port: number) =>
+  Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : fail("--port takes a port number from 1024 to 65535");
+
+/** Fails when a database or anything else on the Mac has the port, or the daemon couldn't listen on it. */
 export const requireFreePort = async (port: number, dbs = readRegistry()) => {
+  checkPort(port);
   const other = Object.values(dbs).find((d) => d.port === port);
   if (other) fail(`:${port} is already ${other.name}'s port`);
   if (await portTaken(port)) fail(`something else listens on :${port} — pick another port (lsof -nP -iTCP:${port} -sTCP:LISTEN shows what)`);
